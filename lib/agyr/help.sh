@@ -235,7 +235,7 @@ starts every window at the same moment. THAT IS AN ASSUMPTION, not something agy
 shows the reset time after the call and, when the call moved it, "(was hh:mm)" with the time before; if nothing moved for an
 account that had not been used, the Hi did not start a new window.
 
-For each account it measures the quota (0 tokens), sends "Hi" with 'agy -p Hi' (model gemini-3.8-flash-low, the lowest effort, no tools,
+For each account it measures the quota (0 tokens), sends "Hi" with 'agy -p Hi' (model gemini-4-hydrogen-high, the model agy tasks use, no tools,
 empty temporary directory, nothing of yours is read), then measures again. Accounts that have Gemini 4 Argon in their quota
 also receive "Hi" on gemini-4-argon-low and claude-sonnet-5-5-low. The table shows the reply (or the error), the
 5-hour % before>after and the reset time. The accounts are handled like in 'agyr list' (in parallel on Linux, one after the

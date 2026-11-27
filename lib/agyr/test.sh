@@ -1,5 +1,5 @@
 hi_call() {
-  local home="$1" agyhome="$2" model="${3:-gemini-3.8-flash-low}" tmp res
+  local home="$1" agyhome="$2" model="${3:-gemini-4-hydrogen-high}" tmp res
   tmp="$(mktemp -d)"
   local -a cap=()
   # timeout runs INSIDE setsid (PLATFORM_DETACH_WAIT): it then leads its own process group and kills agy and whatever agy started
@@ -15,14 +15,15 @@ hi_call() {
   printf '%s\n' "$res"
 }
 
-# Every "Hi" goes to the LOWEST-effort variant of its model (gemini-3.8-flash-low, gemini-4-argon-low, claude-sonnet-5-5-low): the only
-# point is to make the request, so the cheapest one keeps the quota and token cost down.
+# The Gemini "Hi" goes to gemini-4-hydrogen-high, the only model agy tasks may use (user rule 2026-11-27), so it starts the 5-hour
+# window of the quota those tasks spend. The Argon / Claude "Hi" go to the LOWEST-effort variant of their model
+# (gemini-4-argon-low, claude-sonnet-5-5-low): the only point there is to make the request.
 # the probe measure_all runs for 'agyr test': quota before, "Hi", quota after (prints the raw quota output of the last one)
 test_probe() {
   local home="$1" agyhome="$2" name="$3" t0 res
   quota_fetch "$home" "$agyhome" >"$TEST_DIR/$name.before" 2>/dev/null || : >"$TEST_DIR/$name.before"
   t0="$(date +%s)"
-  res="$(hi_call "$home" "$agyhome" gemini-3.8-flash-low)" || res="NO_RESULT"$'\x1f'$'\x1f'
+  res="$(hi_call "$home" "$agyhome" gemini-4-hydrogen-high)" || res="NO_RESULT"$'\x1f'$'\x1f'
   printf '%s\x1f%s\n' "$res" "$(($(date +%s) - t0))" >"$TEST_DIR/$name.hi"
   if grep -q '^Gemini 4 Argon	' "$TEST_DIR/$name.before" 2>/dev/null; then
     t0="$(date +%s)"

@@ -7,7 +7,7 @@ quota_fetch() {
   # platform layer (platforms/linux/platform.sh, platforms/windows/platform.sh).
   out="$(env HOME="$home" AGY_HOME="$agyhome" "${PLATFORM_ENV_KEYRING[@]}" "${PLATFORM_ENV_NOCONV_QUOTA[@]}" \
     "${PLATFORM_DETACH_WAIT[@]}" "$AGY_BIN" -p /quota --add-dir "$tmp" \
-    --model gemini-3.8-flash-high --output-format stream-json </dev/null 2>/dev/null |
+    --model gemini-4-hydrogen-high --output-format stream-json </dev/null 2>/dev/null |
     grep '^{' | jq -r 'select(.event=="result") | select(.result.status=="SUCCESS") | .result.response' 2>/dev/null)" || true
   rm -rf "$tmp"
   [ -n "$out" ] || return 1
