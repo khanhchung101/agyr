@@ -251,9 +251,9 @@ Remaining limitation: parallel `agy-run` processes still share one live token fi
 ### Typical workflow
 
 1. Write the task specification to a file (e.g. `.agy-sessions/x.task.txt`).
-2. Run `agy-task run --name x --task .agy-sessions/x.task.txt --scope 'paths' --model gemini-3.8-flash-high` in the background.
+2. Run `agy-task run --name x --task .agy-sessions/x.task.txt --scope 'paths' --model gemini-4-hydrogen-high` in the background.
 3. Read `.agy-sessions/x.summary.txt` and inspect `git diff` in `.worktrees/agy-x`.
-4. For a correction round: write a follow-up task file and run `agy-task run --name x --resume --task fix.txt --scope 'paths' --model gemini-3.8-flash-high` (resumes the same conversation from the last `init` event in `.agy-sessions/x.jsonl` and implies `--reuse-worktree --no-setup`).
+4. For a correction round: write a follow-up task file and run `agy-task run --name x --resume --task fix.txt --scope 'paths' --model gemini-4-hydrogen-high` (resumes the same conversation from the last `init` event in `.agy-sessions/x.jsonl` and implies `--reuse-worktree --no-setup`).
 5. Commit verified changes and integrate into the target branch.
 6. Clean up with `agy-task rm x -f`.
 
@@ -363,6 +363,6 @@ Runs 882 checks using fake tokens and `test/fake-agy` (emulating `init`, `429`, 
 
 - Running `agy` processes keep their initial token in memory; `agy-run` always kills and resumes the conversation rather than hot-swapping tokens.
 - `agy-run` only triggers a quota switch on plain-text `error: Individual quota reached …` or `AGY_ERROR: … RESOURCE_EXHAUSTED (code 429)` lines. When a conversation that previously hit 429 is resumed, `agy` still echoes the old quota error inside the final `{"event":"result"}` JSON (`status: "ERROR"`, `error: "Individual quota reached …"`) even when the resumed turn completed normally; `agy-run` ignores JSON lines so it does not switch accounts falsely, and returns exit `0` when `.result.response` is non-empty (or exit `1` if `response` is empty).
-- `503 No capacity` errors are not switched automatically by `agy-run`; follow `skills/agy/references/503-fallback.md` (`gemini-3.8-flash-medium`, then `gemini-3.8-flash-low`).
+- `503 No capacity` errors are not switched automatically by `agy-run`; follow `skills/agy/references/503-fallback.md` (no model fallback: retry once on `gemini-4-hydrogen-high`, then stop and tell the user).
 - Parallel `agy-run` processes share one pool best-effort (see above).
 - **Windows:** the `wincred` backend is tested against `test/fake-cred`; because each Credential Manager read/write spawns PowerShell (~1 s), `agyr list` measures accounts sequentially rather than in parallel, and you should not sign in manually while `agyr list` or `agyr use` is running.
