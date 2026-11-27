@@ -235,11 +235,11 @@ starts every window at the same moment. THAT IS AN ASSUMPTION, not something agy
 shows the reset time after the call and, when the call moved it, "(was hh:mm)" with the time before; if nothing moved for an
 account that had not been used, the Hi did not start a new window.
 
-For each account it measures the quota (0 tokens), sends "Hi" with 'agy -p Hi' (model gemini-4-hydrogen-high, the model agy tasks use, no tools,
-empty temporary directory, nothing of yours is read), then measures again. Accounts that have Gemini 4 Argon in their quota
-also receive "Hi" on gemini-4-argon-low and claude-sonnet-5-5-low. The table shows the reply (or the error), the
-5-hour % before>after and the reset time. The accounts are handled like in 'agyr list' (in parallel on Linux, one after the
-other on Windows), the login in use is never touched, and the saved quota data is updated.
+For each account it measures the quota (0 tokens), sends one "Hi" with 'agy -p Hi' (only on gemini-4-hydrogen-high, the model
+agy tasks use; no tools, empty temporary directory, nothing of yours is read, and no Hi on Argon or Claude models), then
+measures again. The table shows the reply (or the error), the 5-hour % before>after and the reset time; accounts that have
+Gemini 4 Argon in their quota still get the ARGON and CLAUDE quota columns. The accounts are handled like in 'agyr list' (in
+parallel on Linux, one after the other on Windows), the login in use is never touched, and the saved quota data is updated.
 
 Without names, accounts that are on cooldown (out of quota) are skipped. A named account is always tried.
 A locked account ('agyr lock') is tested like any other, with or without names: only automatic rotation avoids it, and

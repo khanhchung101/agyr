@@ -15,9 +15,8 @@ hi_call() {
   printf '%s\n' "$res"
 }
 
-# The Gemini "Hi" goes to gemini-4-hydrogen-high, the only model agy tasks may use (user rule 2026-11-27), so it starts the 5-hour
-# window of the quota those tasks spend. The Argon / Claude "Hi" go to the LOWEST-effort variant of their model
-# (gemini-4-argon-low, claude-sonnet-5-5-low): the only point there is to make the request.
+# One "Hi" per account on gemini-4-hydrogen-high, the only model agy may use (user rule 2026-11-27), so it starts the 5-hour
+# window of the quota those tasks spend; no "Hi" on Argon or Claude models.
 # the probe measure_all runs for 'agyr test': quota before, "Hi", quota after (prints the raw quota output of the last one)
 test_probe() {
   local home="$1" agyhome="$2" name="$3" t0 res
@@ -25,14 +24,6 @@ test_probe() {
   t0="$(date +%s)"
   res="$(hi_call "$home" "$agyhome" gemini-4-hydrogen-high)" || res="NO_RESULT"$'\x1f'$'\x1f'
   printf '%s\x1f%s\n' "$res" "$(($(date +%s) - t0))" >"$TEST_DIR/$name.hi"
-  if grep -q '^Gemini 4 Argon	' "$TEST_DIR/$name.before" 2>/dev/null; then
-    t0="$(date +%s)"
-    res="$(hi_call "$home" "$agyhome" gemini-4-argon-low)" || res="NO_RESULT"$'\x1f'$'\x1f'
-    printf '%s\x1f%s\n' "$res" "$(($(date +%s) - t0))" >"$TEST_DIR/$name.hi.argon"
-    t0="$(date +%s)"
-    res="$(hi_call "$home" "$agyhome" claude-sonnet-5-5-low)" || res="NO_RESULT"$'\x1f'$'\x1f'
-    printf '%s\x1f%s\n' "$res" "$(($(date +%s) - t0))" >"$TEST_DIR/$name.hi.claude"
-  fi
   quota_fetch "$home" "$agyhome"
 }
 
@@ -42,69 +33,30 @@ test_ingest() {
   quota_ingest "$name" "$raw" || return 1
   st="$(cut -d$'\x1f' -f1 "$TEST_DIR/$name.hi" 2>/dev/null)"
   [ "$st" = SUCCESS ] || return 1
-  if [ -f "$TEST_DIR/$name.hi.argon" ]; then
-    st="$(cut -d$'\x1f' -f1 "$TEST_DIR/$name.hi.argon" 2>/dev/null)"
-    [ "$st" = SUCCESS ] || return 1
-  fi
-  if [ -f "$TEST_DIR/$name.hi.claude" ]; then
-    st="$(cut -d$'\x1f' -f1 "$TEST_DIR/$name.hi.claude" 2>/dev/null)"
-    [ "$st" = SUCCESS ] || return 1
-  fi
   return 0
 }
 
 read_hi_result() {
-  local n="$1" st="" resp="" err="" secs="" ast="" aresp="" aerr="" asecs="" cst="" cresp="" cerr="" csecs=""
+  local n="$1" st="" resp="" err="" secs=""
   IFS=$'\x1f' read -r st resp err secs <"$TEST_DIR/$n.hi" || true
-  has_acct_argon=0
-  if [ -f "$TEST_DIR/$n.hi.argon" ]; then
-    has_acct_argon=1
-    IFS=$'\x1f' read -r ast aresp aerr asecs <"$TEST_DIR/$n.hi.argon" || true
-  fi
-  if [ -f "$TEST_DIR/$n.hi.claude" ]; then
-    IFS=$'\x1f' read -r cst cresp cerr csecs <"$TEST_DIR/$n.hi.claude" || true
-  fi
-
-  if [ "$has_acct_argon" -eq 0 ]; then
-    if [ "$st" = SUCCESS ]; then
-      txt="ok in ${secs}s"
-      if [ -n "$resp" ]; then txt="$txt: \"${resp:0:24}\""; fi
-      hcol="$G"
-    elif [ "$st" = NO_RESULT ] || [ -z "$st" ]; then
-      txt="failed: agy gave no answer (${secs:-?}s)"
-      hcol="$R"
-    else
-      txt="failed: ${err:-$st}"
-      hcol="$R"
-    fi
+  if [ "$st" = SUCCESS ]; then
+    txt="ok in ${secs}s"
+    if [ -n "$resp" ]; then txt="$txt: \"${resp:0:24}\""; fi
+    hcol="$G"
+  elif [ "$st" = NO_RESULT ] || [ -z "$st" ]; then
+    txt="failed: agy gave no answer (${secs:-?}s)"
+    hcol="$R"
   else
-    if [ "$st" = NO_RESULT ] || [ -z "$st" ]; then
-      txt="failed (gemini): agy gave no answer (${secs:-?}s)"
-      hcol="$R"
-    elif [ "$st" != SUCCESS ]; then
-      txt="failed (gemini): ${err:-$st}"
-      hcol="$R"
-    elif [ "$ast" = NO_RESULT ] || [ -z "$ast" ]; then
-      txt="failed (argon): agy gave no answer (${asecs:-?}s)"
-      hcol="$R"
-    elif [ "$ast" != SUCCESS ]; then
-      txt="failed (argon): ${aerr:-$ast}"
-      hcol="$R"
-    elif [ "$cst" = NO_RESULT ] || [ -z "$cst" ]; then
-      txt="failed (claude): agy gave no answer (${csecs:-?}s)"
-      hcol="$R"
-    elif [ "$cst" != SUCCESS ]; then
-      txt="failed (claude): ${cerr:-$cst}"
-      hcol="$R"
-    else
-      txt="ok in ${secs}s"
-      if [ -n "$resp" ]; then txt="$txt: \"${resp:0:24}\""; fi
-      hcol="$G"
-    fi
+    txt="failed: ${err:-$st}"
+    hcol="$R"
   fi
   if [ "${#txt}" -gt 46 ]; then
     txt="${txt:0:43}..."
   fi
+}
+
+test_acct_has_argon() {
+  grep -q '^Gemini 4 Argon	' "$TEST_DIR/$1.before" 2>/dev/null
 }
 
 test_col_cell() {
@@ -137,7 +89,7 @@ print_test_table() {
   local n snap g5 g5r a5 a5r aw awr c5 c5r any_locked=0
   local has_argon=0 has_argon_5h=0
   for n in "${!TEST_TRY[@]}"; do
-    if [ -f "$TEST_DIR/$n.hi.argon" ] || grep -q '^Gemini 4 Argon	' "$TEST_DIR/$n.before" 2>/dev/null; then
+    if test_acct_has_argon "$n"; then
       has_argon=1
       if [ "$(jq -r --arg n "$n" '.quota[$n] | select(.a5 != null) | 1' "$STATE" 2>/dev/null)" = 1 ]; then
         has_argon_5h=1
@@ -331,7 +283,7 @@ print_test_table() {
       fi
       if [ -z "${TEST_TRY[$n]:-}" ]; then continue; fi
 
-      local txt hcol has_acct_argon
+      local txt hcol
       read_hi_result "$n"
 
       snap="$(jq -r --arg n "$n" '.quota[$n] // empty | [(.g5 // "-"), (.g5r // 0), (.a5 // "-"), (.a5r // 0), (.aw // "-"), (.awr // 0), (.c5 // "-"), (.c5r // 0)] | @tsv' "$STATE" 2>/dev/null)"
@@ -349,7 +301,7 @@ print_test_table() {
       local g_val="$out_val" reset_disp="$out_rst"
 
       local argon_val="-" argon_rst="-" claude_val="-" claude_rst="-"
-      if [ "$has_argon" -eq 1 ] && [ "$has_acct_argon" -eq 1 ]; then
+      if [ "$has_argon" -eq 1 ] && test_acct_has_argon "$n"; then
         if [ "$has_argon_5h" -eq 1 ]; then
           test_col_cell "$n" "Gemini 4 Argon" "Five Hour" "$a5" "$a5r" "$a_rst_pad" "$layout_tier"
         else
@@ -483,7 +435,7 @@ print_test_table() {
         continue
       fi
 
-      local txt hcol has_acct_argon
+      local txt hcol
       read_hi_result "$n"
 
       local pfx
@@ -517,7 +469,7 @@ print_test_table() {
       test_col_cell "$n" "Gemini Models" "Five Hour" "$g5" "$g5r" 0 3
       print_vert_test_line "GEMINI 5H" "$out_val" "$g5r" "$out_b_epoch"
 
-      if [ "$has_argon" -eq 1 ] && [ "$has_acct_argon" -eq 1 ]; then
+      if [ "$has_argon" -eq 1 ] && test_acct_has_argon "$n"; then
         if [ "$argon_hidden" -eq 0 ]; then
           if [ "$has_argon_5h" -eq 1 ]; then
             test_col_cell "$n" "Gemini 4 Argon" "Five Hour" "$a5" "$a5r" 0 3
