@@ -226,6 +226,35 @@ for w in 250 200 150 120 100 80 60 50 40 30; do
   fi
 done
 
+# Wide mode without Argon: test -w still shows CLAUDE columns for every account at every tier and never exceeds terminal width
+setup
+out="$(AGYR_COLOR=never AGYR_RESPONSIVE=1 AGYR_COLUMNS=200 "$ACCT" test -w 2>/dev/null)"
+has "test -w without argon (200): acc1 Claude 5H (100%>99%)" "100%>99%" "$(grep '  acc1 ' <<<"$out")"
+has "test -w without argon (200): acc3 Claude 5H (100%>99%)" "100%>99%" "$(grep '  acc3 ' <<<"$out")"
+for w in 250 200 150 120 100 80 60 50 40 30; do
+  out="$(AGYR_COLOR=never AGYR_RESPONSIVE=1 AGYR_COLUMNS=$w "$ACCT" test -w 2>/dev/null)"
+  over=0
+  while IFS= read -r line; do
+    if [ "${#line}" -gt "$w" ]; then over=1; fi
+  done <<<"$out"
+  eq "test wide (no argon) responsive $w: no line wider than $w" "0" "$over"
+  hasnt "test wide (no argon) responsive $w: no ARGON" "ARGON" "$out"
+  if [ "$w" -ge 100 ]; then
+    has "test wide (no argon) responsive $w: CLAUDE header present" "CLAUDE" "$out"
+    hasnt "test wide (no argon) responsive $w: no columns hidden note" "columns hidden" "$out"
+  else
+    has "test wide (no argon) responsive $w: CLAUDE line present" "CLAUDE" "$out"
+  fi
+done
+
+# Wide mode with Argon: acc1 and acc3 show Claude values (not "-") and Argon/Claude drops are reflected
+setup
+out="$(FAKE_ARGON_TOKENS="tok-acc2" AGYR_COLOR=never AGYR_RESPONSIVE=1 AGYR_COLUMNS=250 "$ACCT" test -w 2>/dev/null)"
+has "test -w with argon (250): acc1 Claude 5H (100%>99%)" "100%>99%" "$(grep '  acc1 ' <<<"$out")"
+has "test -w with argon (250): acc2 Argon (45%>44%)" "45%>44%" "$(grep '  acc2 ' <<<"$out")"
+has "test -w with argon (250): acc2 Claude 5H (100%>99%)" "100%>99%" "$(grep '  acc2 ' <<<"$out")"
+has "test -w with argon (250): acc3 Claude 5H (100%>99%)" "100%>99%" "$(grep '  acc3 ' <<<"$out")"
+
 has "help list: mentions -w" "-w, --wide" "$("$ACCT" help list)"
 has "help list: mentions --claude" "--claude" "$("$ACCT" help list)"
 has "help test: mentions -w" "-w, --wide" "$("$ACCT" help test)"

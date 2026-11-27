@@ -1,5 +1,5 @@
 hi_call() {
-  local home="$1" agyhome="$2" model="${3:-gemini-4-hydrogen-high}" tmp res
+  local home="$1" agyhome="$2" model="${3:-gemini-4-hydrogen-low}" tmp res
   tmp="$(mktemp -d)"
   local -a cap=()
   # timeout runs INSIDE setsid (PLATFORM_DETACH_WAIT): it then leads its own process group and kills agy and whatever agy started
@@ -15,40 +15,93 @@ hi_call() {
   printf '%s\n' "$res"
 }
 
-# One "Hi" per account on gemini-4-hydrogen-high, the only model agy may use (user rule 2026-11-27), so it starts the 5-hour
-# window of the quota those tasks spend; no "Hi" on Argon or Claude models.
-# the probe measure_all runs for 'agyr test': quota before, "Hi", quota after (prints the raw quota output of the last one)
+# One "Hi" on gemini-4-hydrogen-low (lowest effort of the Hydrogen model agy tasks use, to keep cost down); with -w
+# (AGYR_WIDE) also send "Hi" on gemini-4-argon-low and claude-sonnet-5-5-low for every account.
+# the probe measure_all runs for 'agyr test': quota before, "Hi" call(s), quota after (prints the raw quota output of the last one)
 test_probe() {
   local home="$1" agyhome="$2" name="$3" t0 res
   quota_fetch "$home" "$agyhome" >"$TEST_DIR/$name.before" 2>/dev/null || : >"$TEST_DIR/$name.before"
   t0="$(date +%s)"
-  res="$(hi_call "$home" "$agyhome" gemini-4-hydrogen-high)" || res="NO_RESULT"$'\x1f'$'\x1f'
+  res="$(hi_call "$home" "$agyhome" gemini-4-hydrogen-low)" || res="NO_RESULT"$'\x1f'$'\x1f'
   printf '%s\x1f%s\n' "$res" "$(($(date +%s) - t0))" >"$TEST_DIR/$name.hi"
+  if [ -n "${AGYR_WIDE:-}" ]; then
+    t0="$(date +%s)"
+    res="$(hi_call "$home" "$agyhome" gemini-4-argon-low)" || res="NO_RESULT"$'\x1f'$'\x1f'
+    printf '%s\x1f%s\n' "$res" "$(($(date +%s) - t0))" >"$TEST_DIR/$name.hi.argon"
+    t0="$(date +%s)"
+    res="$(hi_call "$home" "$agyhome" claude-sonnet-5-5-low)" || res="NO_RESULT"$'\x1f'$'\x1f'
+    printf '%s\x1f%s\n' "$res" "$(($(date +%s) - t0))" >"$TEST_DIR/$name.hi.claude"
+  fi
   quota_fetch "$home" "$agyhome"
 }
 
-# the ingest for 'agyr test': store the quota; the account counts as failed unless it answered "Hi" and its quota was readable
+# the ingest for 'agyr test': store the quota; the account counts as failed unless it answered all "Hi" calls and its quota was readable
 test_ingest() {
   local name="$1" raw="$2" st
+  printf '%s\n' "$raw" >"$TEST_DIR/$name.after"
   quota_ingest "$name" "$raw" || return 1
   st="$(cut -d$'\x1f' -f1 "$TEST_DIR/$name.hi" 2>/dev/null)"
   [ "$st" = SUCCESS ] || return 1
+  if [ -f "$TEST_DIR/$name.hi.argon" ]; then
+    st="$(cut -d$'\x1f' -f1 "$TEST_DIR/$name.hi.argon" 2>/dev/null)"
+    [ "$st" = SUCCESS ] || return 1
+  fi
+  if [ -f "$TEST_DIR/$name.hi.claude" ]; then
+    st="$(cut -d$'\x1f' -f1 "$TEST_DIR/$name.hi.claude" 2>/dev/null)"
+    [ "$st" = SUCCESS ] || return 1
+  fi
   return 0
 }
 
 read_hi_result() {
-  local n="$1" st="" resp="" err="" secs=""
+  local n="$1" st="" resp="" err="" secs="" ast="" aresp="" aerr="" asecs="" cst="" cresp="" cerr="" csecs=""
+  local has_extra=0
   IFS=$'\x1f' read -r st resp err secs <"$TEST_DIR/$n.hi" || true
-  if [ "$st" = SUCCESS ]; then
-    txt="ok in ${secs}s"
-    if [ -n "$resp" ]; then txt="$txt: \"${resp:0:24}\""; fi
-    hcol="$G"
-  elif [ "$st" = NO_RESULT ] || [ -z "$st" ]; then
-    txt="failed: agy gave no answer (${secs:-?}s)"
-    hcol="$R"
+  if [ -f "$TEST_DIR/$n.hi.argon" ]; then
+    has_extra=1
+    IFS=$'\x1f' read -r ast aresp aerr asecs <"$TEST_DIR/$n.hi.argon" || true
+  fi
+  if [ -f "$TEST_DIR/$n.hi.claude" ]; then
+    has_extra=1
+    IFS=$'\x1f' read -r cst cresp cerr csecs <"$TEST_DIR/$n.hi.claude" || true
+  fi
+
+  if [ "$has_extra" -eq 0 ]; then
+    if [ "$st" = SUCCESS ]; then
+      txt="ok in ${secs}s"
+      if [ -n "$resp" ]; then txt="$txt: \"${resp:0:24}\""; fi
+      hcol="$G"
+    elif [ "$st" = NO_RESULT ] || [ -z "$st" ]; then
+      txt="failed: agy gave no answer (${secs:-?}s)"
+      hcol="$R"
+    else
+      txt="failed: ${err:-$st}"
+      hcol="$R"
+    fi
   else
-    txt="failed: ${err:-$st}"
-    hcol="$R"
+    if [ "$st" = NO_RESULT ] || [ -z "$st" ]; then
+      txt="failed (gemini): agy gave no answer (${secs:-?}s)"
+      hcol="$R"
+    elif [ "$st" != SUCCESS ]; then
+      txt="failed (gemini): ${err:-$st}"
+      hcol="$R"
+    elif [ -f "$TEST_DIR/$n.hi.argon" ] && { [ "$ast" = NO_RESULT ] || [ -z "$ast" ]; }; then
+      txt="failed (argon): agy gave no answer (${asecs:-?}s)"
+      hcol="$R"
+    elif [ -f "$TEST_DIR/$n.hi.argon" ] && [ "$ast" != SUCCESS ]; then
+      txt="failed (argon): ${aerr:-$ast}"
+      hcol="$R"
+    elif [ -f "$TEST_DIR/$n.hi.claude" ] && { [ "$cst" = NO_RESULT ] || [ -z "$cst" ]; }; then
+      txt="failed (claude): agy gave no answer (${csecs:-?}s)"
+      hcol="$R"
+    elif [ -f "$TEST_DIR/$n.hi.claude" ] && [ "$cst" != SUCCESS ]; then
+      txt="failed (claude): ${cerr:-$cst}"
+      hcol="$R"
+    else
+      txt="ok in ${secs}s"
+      if [ -n "$resp" ]; then txt="$txt: \"${resp:0:24}\""; fi
+      hcol="$G"
+    fi
   fi
   if [ "${#txt}" -gt 46 ]; then
     txt="${txt:0:43}..."
@@ -57,6 +110,17 @@ read_hi_result() {
 
 test_acct_has_argon() {
   grep -q '^Gemini 4 Argon	' "$TEST_DIR/$1.before" 2>/dev/null
+}
+
+test_claude_after() {
+  local n="$1" c_raw_pct="" c_raw_iso=""
+  { read -r c_raw_pct || true; read -r c_raw_iso || true; } < <(awk -F'\t' '$1=="Claude and GPT models" && $2 ~ /Five Hour/ {print $3; print $4; exit}' "$TEST_DIR/$n.after" 2>/dev/null)
+  c5="${c_raw_pct%\%}"
+  if [ "$c5" = disabled ]; then c5=-1; elif ! [[ "$c5" =~ ^-?[0-9]+$ ]]; then c5=""; fi
+  c5r=0
+  if [ -n "$c_raw_iso" ]; then
+    c5r="$(date -d "$c_raw_iso" +%s 2>/dev/null)" || c5r=0
+  fi
 }
 
 test_col_cell() {
@@ -112,7 +176,13 @@ print_test_table() {
   local G Y R Z BG_ALT ALL_RST
   init_table_colors "$tw"
 
-  local show_test_claude=1 show_test_argon=1
+  local show_test_claude=0 show_test_argon=0
+  if [ "$has_argon" -eq 1 ]; then
+    show_test_argon=1
+    show_test_claude=1
+  elif [ "$is_wide" = 1 ]; then
+    show_test_claude=1
+  fi
   local claude_hidden=0 argon_hidden=0
   local hi_dash=48 hi_pad=46
   local rst_dash=37 rst_pad=35
@@ -134,7 +204,8 @@ print_test_table() {
   if [ "$tw" -gt 0 ]; then
     if [ "$is_wide" = 1 ]; then
       local extra_w=0
-      if [ "$has_argon" -eq 1 ]; then extra_w=106; fi
+      if [ "$show_test_argon" -eq 1 ]; then extra_w=$((extra_w + 53)); fi
+      if [ "$show_test_claude" -eq 1 ]; then extra_w=$((extra_w + 53)); fi
       if [ "$tw" -ge $((122 + aw_extra + extra_w)) ]; then
         layout_tier=1
       elif [ "$tw" -ge $((88 + aw_extra + extra_w)) ]; then
@@ -170,19 +241,23 @@ print_test_table() {
     # Check Tier 2 (compact tier)
     if [ "$layout_tier" -eq 2 ]; then
       if [ "$is_wide" = 1 ]; then
-        show_test_claude=1; show_test_argon=1
+        show_test_claude=1; show_test_argon="$has_argon"
         claude_hidden=0; argon_hidden=0
       fi
       local full_acct_nw="$acct_nw"
       local fixed_w
-      if [ "$has_argon" -eq 1 ] && [ "$show_test_argon" -eq 1 ] && [ "$show_test_claude" -eq 1 ]; then
+      if [ "$show_test_argon" -eq 1 ] && [ "$show_test_claude" -eq 1 ]; then
         fixed_w=$((99 + acct_g))
         rst_dash=14; rst_pad=12
         c_rst_dash=15; c_rst_pad=13
-      elif [ "$has_argon" -eq 1 ] && [ "$show_test_argon" -eq 1 ]; then
+      elif [ "$show_test_argon" -eq 1 ]; then
         fixed_w=$((68 + acct_g))
         rst_dash=14; rst_pad=12
         c_rst_dash=14; c_rst_pad=12
+      elif [ "$show_test_claude" -eq 1 ]; then
+        fixed_w=$((69 + acct_g))
+        rst_dash=14; rst_pad=12
+        c_rst_dash=15; c_rst_pad=13
       else
         fixed_w=$((38 + acct_g))
         rst_dash=14; rst_pad=12
@@ -224,20 +299,18 @@ print_test_table() {
 
   local any_locked=0
   if [ "$layout_tier" -le 2 ]; then
-    local a_rst_pad="$rst_pad"
+    local a_rst_pad=12
     if [ "$layout_tier" -eq 1 ]; then
       a_rst_pad=35
       c_rst_pad=35
     fi
 
     local cols=( "ACCOUNT" "$acct_w" "HI" "$hi_pad" "GEMINI 5H" 12 "RESETS" "$rst_pad" )
-    if [ "$has_argon" -eq 1 ]; then
-      if [ "$show_test_argon" -eq 1 ]; then
-        cols+=( "$argon_hdr" 12 "ARGON RESETS" "$a_rst_pad" )
-      fi
-      if [ "$show_test_claude" -eq 1 ]; then
-        cols+=( "CLAUDE 5H" 12 "CLAUDE RESETS" "$c_rst_pad" )
-      fi
+    if [ "$show_test_argon" -eq 1 ]; then
+      cols+=( "$argon_hdr" 12 "ARGON RESETS" "$a_rst_pad" )
+    fi
+    if [ "$show_test_claude" -eq 1 ]; then
+      cols+=( "CLAUDE 5H" 12 "CLAUDE RESETS" "$c_rst_pad" )
     fi
 
     local top mid bot hdr
@@ -270,13 +343,11 @@ print_test_table() {
           skip_txt="${skip_txt:0:$((hi_pad - 1))}…"
         fi
         local extra=""
-        if [ "$has_argon" -eq 1 ]; then
-          if [ "$show_test_argon" -eq 1 ]; then
-            extra+="$(printf ' │ %-12s │ %-*s' "-" "$a_rst_pad" "-")"
-          fi
-          if [ "$show_test_claude" -eq 1 ]; then
-            extra+="$(printf ' │ %-12s │ %-*s' "-" "$c_rst_pad" "-")"
-          fi
+        if [ "$show_test_argon" -eq 1 ]; then
+          extra+="$(printf ' │ %-12s │ %-*s' "-" "$a_rst_pad" "-")"
+        fi
+        if [ "$show_test_claude" -eq 1 ]; then
+          extra+="$(printf ' │ %-12s │ %-*s' "-" "$c_rst_pad" "-")"
         fi
         printf '%s│ %-*s │ %s%-*s%s │ %-12s │ %-*s%s │%s\n' "$row_bg" "$acct_w" "$ncell" "$Y" "$hi_pad" "$skip_txt" "$Z" "-" "$rst_pad" "-" "$extra" "$ALL_RST"
         continue
@@ -301,7 +372,7 @@ print_test_table() {
       local g_val="$out_val" reset_disp="$out_rst"
 
       local argon_val="-" argon_rst="-" claude_val="-" claude_rst="-"
-      if [ "$has_argon" -eq 1 ] && test_acct_has_argon "$n"; then
+      if [ "$show_test_argon" -eq 1 ] && test_acct_has_argon "$n"; then
         if [ "$has_argon_5h" -eq 1 ]; then
           test_col_cell "$n" "Gemini 4 Argon" "Five Hour" "$a5" "$a5r" "$a_rst_pad" "$layout_tier"
         else
@@ -309,20 +380,27 @@ print_test_table() {
         fi
         argon_val="$out_val"
         argon_rst="$out_rst"
+      fi
 
-        test_col_cell "$n" "Claude and GPT models" "Five Hour" "$c5" "$c5r" "$c_rst_pad" "$layout_tier"
-        claude_val="$out_val"
-        claude_rst="$out_rst"
+      if [ "$show_test_claude" -eq 1 ]; then
+        if [ "$is_wide" = 1 ]; then
+          test_claude_after "$n"
+          test_col_cell "$n" "Claude and GPT models" "Five Hour" "$c5" "$c5r" "$c_rst_pad" "$layout_tier"
+          claude_val="$out_val"
+          claude_rst="$out_rst"
+        elif test_acct_has_argon "$n"; then
+          test_col_cell "$n" "Claude and GPT models" "Five Hour" "$c5" "$c5r" "$c_rst_pad" "$layout_tier"
+          claude_val="$out_val"
+          claude_rst="$out_rst"
+        fi
       fi
 
       local extra=""
-      if [ "$has_argon" -eq 1 ]; then
-        if [ "$show_test_argon" -eq 1 ]; then
-          extra+="$(printf ' │ %-12s │ %-*s' "${argon_val:-?}" "$a_rst_pad" "${argon_rst:--}")"
-        fi
-        if [ "$show_test_claude" -eq 1 ]; then
-          extra+="$(printf ' │ %-12s │ %-*s' "${claude_val:-?}" "$c_rst_pad" "${claude_rst:--}")"
-        fi
+      if [ "$show_test_argon" -eq 1 ]; then
+        extra+="$(printf ' │ %-12s │ %-*s' "${argon_val:-?}" "$a_rst_pad" "${argon_rst:--}")"
+      fi
+      if [ "$show_test_claude" -eq 1 ]; then
+        extra+="$(printf ' │ %-12s │ %-*s' "${claude_val:-?}" "$c_rst_pad" "${claude_rst:--}")"
       fi
 
       local hi_out="$txt"
@@ -469,18 +547,22 @@ print_test_table() {
       test_col_cell "$n" "Gemini Models" "Five Hour" "$g5" "$g5r" 0 3
       print_vert_test_line "GEMINI 5H" "$out_val" "$g5r" "$out_b_epoch"
 
-      if [ "$has_argon" -eq 1 ] && test_acct_has_argon "$n"; then
-        if [ "$argon_hidden" -eq 0 ]; then
-          if [ "$has_argon_5h" -eq 1 ]; then
-            test_col_cell "$n" "Gemini 4 Argon" "Five Hour" "$a5" "$a5r" 0 3
-            print_vert_test_line "$argon_hdr" "$out_val" "$a5r" "$out_b_epoch"
-          else
-            test_col_cell "$n" "Gemini 4 Argon" "Weekly" "$aw" "$awr" 0 3
-            print_vert_test_line "$argon_hdr" "$out_val" "$awr" "$out_b_epoch"
-          fi
+      if [ "$has_argon" -eq 1 ] && test_acct_has_argon "$n" && [ "$argon_hidden" -eq 0 ]; then
+        if [ "$has_argon_5h" -eq 1 ]; then
+          test_col_cell "$n" "Gemini 4 Argon" "Five Hour" "$a5" "$a5r" 0 3
+          print_vert_test_line "$argon_hdr" "$out_val" "$a5r" "$out_b_epoch"
+        else
+          test_col_cell "$n" "Gemini 4 Argon" "Weekly" "$aw" "$awr" 0 3
+          print_vert_test_line "$argon_hdr" "$out_val" "$awr" "$out_b_epoch"
         fi
+      fi
 
-        if [ "$claude_hidden" -eq 0 ]; then
+      if [ "$claude_hidden" -eq 0 ]; then
+        if [ "$is_wide" = 1 ]; then
+          test_claude_after "$n"
+          test_col_cell "$n" "Claude and GPT models" "Five Hour" "$c5" "$c5r" 0 3
+          print_vert_test_line "CLAUDE 5H" "$out_val" "$c5r" "$out_b_epoch"
+        elif [ "$has_argon" -eq 1 ] && test_acct_has_argon "$n"; then
           test_col_cell "$n" "Claude and GPT models" "Five Hour" "$c5" "$c5r" 0 3
           print_vert_test_line "CLAUDE 5H" "$out_val" "$c5r" "$out_b_epoch"
         fi

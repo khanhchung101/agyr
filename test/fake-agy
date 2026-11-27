@@ -31,6 +31,7 @@ echo "$tok|$*" >>"${FAKE_ARGS_LOG:?}"
 #   FAKE_WEEK_ORDER=1: the weekly reset time depends on the account digit (acc3 earliest), to test the row order
 #   FAKE_HI_SHIFT=1:  after a Hi call the 5h reset time is 10 minutes later (the window "started" by the call)
 #   FAKE_HI_ERROR_TOKENS: tokens whose non-/quota calls end in a quota error (status ERROR) at once
+#   FAKE_HI_ERROR_MODEL: if set, FAKE_HI_ERROR_TOKENS fails only calls using this --model
 #   FAKE_CROSSTALK_TOKENS: tokens whose measurement leaves ANOTHER account's login in agy's HOME token file
 #   FAKE_ARGON_TOKENS: tokens whose /quota also lists the "Gemini 4 Argon" group (weekly limit = week% - 15); FAKE_ARGON_5H=1 adds an Argon five-hour line too
 #   FAKE_REFRESH=1:   rewrite the token file (simulates agy refreshing the access token itself)
@@ -96,9 +97,11 @@ for a in "$@"; do
 done
 
 cid="conv-fake-1"
+model=""
 prev=""
 for a in "$@"; do
   [ "$prev" = "--conversation" ] && cid="$a"
+  [ "$prev" = "--model" ] && model="$a"
   prev="$a"
 done
 
@@ -124,7 +127,7 @@ for q in ${FAKE_QUOTA_TOKENS:-}; do
   fi
 done
 for h in ${FAKE_HI_ERROR_TOKENS:-}; do
-  if [ "$h" = "$tok" ]; then
+  if [ "$h" = "$tok" ] && { [ -z "${FAKE_HI_ERROR_MODEL:-}" ] || [ "$model" = "$FAKE_HI_ERROR_MODEL" ]; }; then
     # a normal (non-/quota) call that ends in a quota error right away, like a real agy for an exhausted account
     echo '{"event":"result","result":{"status":"ERROR","response":"","error":"Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h13m19s."}}'
     exit 0
