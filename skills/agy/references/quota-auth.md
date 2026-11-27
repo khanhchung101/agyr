@@ -38,7 +38,7 @@ agy keeps its login in the GNOME keyring (libsecret over D-Bus) and ignores the 
 Fallback only if `agy-run` itself is unavailable (same flags, no account rotation; the `DBUS_SESSION_BUS_ADDRESS` prefix is what makes agy use the selected account's token file):
 ```bash
 DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent agy -p "$(cat "$REPO/.agy-sessions/<task>.txt")" \
-    --add-dir "$TARGET" --model gemini-3.8-flash-high \
+    --add-dir "$TARGET" --model gemini-4-hydrogen-high \
     --dangerously-skip-permissions --output-format stream-json > "$REPO/.agy-sessions/<task>.jsonl" 2>&1
 ```
 Cheap pre-flight before a big batch: `agyr list` (0 tokens) shows every account's remaining 5 h / weekly %.
@@ -70,4 +70,4 @@ The user does NOT want to type "continue" after re-logging in; detect it and res
 
 ## Quota model
 
-Per-account **5-hour limit** + **weekly limit** (shared by Gemini 3.8 Flash & Gemini 4 Argon), visible in the interactive TUI's "Models & Quota" view and via `agy -p "/quota"` (0 tokens, `num_turns:0`; tab-separated `<group>\t<metric>\t<pct>\t<UTC reset>`, e.g. `Gemini Models\tFive Hour Limit Remaining\t74%\t2026-10-01T10:53:39Z`). Use `agyr list` for it (a plain `agy -p /quota` reports the keyring's account, not the selected one). A Gemini group at 0% means that account cannot run Gemini until its reset time (`agyr list` then sets the cooldown itself and clears a stale cooldown when the measured quota is above 0). Why quota burns fast and how to spend less: `references/logs-and-costs.md`.
+Per-account **5-hour limit** + **weekly limit** (the `Gemini Models` group; agy 1.5.14 `/quota` shows no separate Hydrogen group, only `Gemini Models` and `Claude and GPT models`, so `gemini-4-hydrogen-high` counts against `Gemini Models`; checked 2026-11-27), visible in the interactive TUI's "Models & Quota" view and via `agy -p "/quota"` (0 tokens, `num_turns:0`; tab-separated `<group>\t<metric>\t<pct>\t<UTC reset>`, e.g. `Gemini Models\tFive Hour Limit Remaining\t74%\t2026-10-01T10:53:39Z`). Use `agyr list` for it (a plain `agy -p /quota` reports the keyring's account, not the selected one). A Gemini group at 0% means that account cannot run Gemini until its reset time (`agyr list` then sets the cooldown itself and clears a stale cooldown when the measured quota is above 0). Why quota burns fast and how to spend less: `references/logs-and-costs.md`.
