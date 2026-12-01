@@ -1,22 +1,18 @@
 cmd_list() {
   need_jq; init_state
-  local cached=0 show_claude=0
+  local cached=0 wide=0 show_claude=0
+  [ -n "${AGYR_WIDE:-}" ] && wide=1
   while [ $# -gt 0 ]; do
     case "$1" in
       -c|--cached) cached=1 ;;
-      -w|--wide) export AGYR_WIDE=1 ;;
+      -w|--wide) wide=1 ;;
       --claude) show_claude=1 ;;
-      -cw|-wc) cached=1; export AGYR_WIDE=1 ;;
+      -cw|-wc) cached=1; wide=1 ;;
       "") ;;
       *) die "usage: agyr list [-c|--cached] [-w|--wide] [--claude]" 2 ;;
     esac
     shift
   done
-  if [ "$show_claude" = 1 ]; then
-    export AGYR_CLAUDE=1
-  else
-    unset AGYR_CLAUDE
-  fi
   local -a names=()
   mapfile -t names < <(slots)
   if [ "${#names[@]}" -eq 0 ]; then
@@ -35,7 +31,7 @@ cmd_list() {
       echo "agyr: agy not found ($AGY_BIN), showing saved data" >&2
     fi
   fi
-  print_table "$failed" "$live"
+  print_table "$failed" "$live" "$wide" "$show_claude"
   [ -z "$failed" ]
 }
 

@@ -6,7 +6,7 @@ Usage: agyr <command> [args]        (agyr help <command> for the details of one 
        agyr [agy arguments]         start agy with the selected account (same as 'agyr run'): 'agyr', 'agyr -c', 'agyr -p "..."'
 
 Commands:
-  list [-c] [--claude]     Measure every account's quota and show a table (* = selected account)
+  list [-c] [-w]          Measure every account's quota and show a table (* = selected account)
   save <name>              Save the current login as slot <name>
   use <name>               Switch to slot <name>
   swapui <n1> <n2>         Swap UI display order of two accounts in 'agyr list' (--reset to restore)
@@ -106,8 +106,7 @@ last); this is the order in which the weekly limits free up.
                for long names
   GEMINI 5H    % left of the 5-hour limit and when it resets
   GEMINI WEEK  % left of the weekly limit and when it resets
-  ARGON 5H / ARGON WEEK  the same for the Gemini 4 Argon model; shown only when an account reports that limit
-  CLAUDE 5H / CLAUDE WEEK  the Claude and GPT models limits; kept only for accounts that also have Gemini 4 Argon
+  CLAUDE 5H / CLAUDE WEEK  shared Claude and GPT limits, shown when reported and requested with -w or --claude
   STATUS       ready | low (10% or less left) | weekly limit reached, <time> left (the 5-hour limit then shows 'off':
                it does not apply) | cooldown, <time> left | not measured | stale, past reset time | measure failed
 
@@ -116,8 +115,8 @@ Colours: green above 40%, yellow 11-40%, red 10% or less. Only on a terminal (se
 
 Options:
   -c, --cached   do not call agy; print the data saved by the last measurement
-  -w, --wide     never hide columns (Argon always, Claude with --claude); adapts to terminal width
-  --claude       show Claude and GPT quota columns (hidden by default)
+  -w, --wide     include Claude and GPT quota and adapt the layout to fit the terminal
+  --claude       request Claude and GPT quota in the standard layout, where width permits
 
 Exit code: 0 ok, 1 some account could not be measured.
 EOF

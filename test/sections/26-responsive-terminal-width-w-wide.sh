@@ -5,25 +5,22 @@ TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 echo "== responsive terminal width (-w / --wide)"
 setup
-FAKE_ARGON_TOKENS="tok-acc2" "$ACCT" list >/dev/null 2>&1
-# At 120 columns: Argon and Claude are hidden
+"$ACCT" list >/dev/null 2>&1
+# At 120 columns: --claude alone still uses the standard layout
 out="$(AGYR_RESPONSIVE=1 AGYR_COLUMNS=120 "$ACCT" list -c --claude)"
 hasnt "responsive 120: CLAUDE hidden" "CLAUDE" "$out"
-hasnt "responsive 120: ARGON hidden" "ARGON" "$out"
 has "responsive 120: has STATUS" "STATUS" "$out"
-has "responsive 120: notes hidden columns" "Note: Argon and Claude columns hidden to fit terminal width 120" "$out"
+has "responsive 120: notes hidden columns" "Note: Claude columns hidden to fit terminal width 120" "$out"
 
 # With -w: forced full width
-out="$("$ACCT" list -c -w --claude)"
+out="$("$ACCT" list -c -w)"
 has "responsive -w: CLAUDE shown" "CLAUDE" "$out"
-has "responsive -w: ARGON shown" "ARGON" "$out"
 hasnt "responsive -w: no hidden note" "columns hidden" "$out"
 
-# At 150 columns: Claude hidden, Argon kept
+# At 150 columns: Claude fits the standard layout
 out="$(AGYR_RESPONSIVE=1 AGYR_COLUMNS=150 "$ACCT" list -c --claude)"
-hasnt "responsive 150: CLAUDE hidden" "CLAUDE" "$out"
-has "responsive 150: ARGON shown" "ARGON" "$out"
-has "responsive 150: notes Claude hidden" "Note: Claude columns hidden to fit terminal width 150" "$out"
+has "responsive 150: CLAUDE shown" "CLAUDE" "$out"
+hasnt "responsive 150: no hidden note" "columns hidden" "$out"
 
 # Progressive responsive tiers: line widths never exceed terminal columns (for widths 200 down to 30)
 for w in 200 150 120 100 95 90 80 70 60 50 40 30; do
@@ -95,25 +92,18 @@ has "locked tier 3: !! marker" "!! acc2" "$out"
 has "locked tier 3: legend note" "!! = locked account, do not use this" "$(tr '\n' ' ' <<<"$out" | tr -s ' ')"
 "$ACCT" unlock acc2 >/dev/null
 
-# Wide mode: with FAKE_ARGON_TOKENS="tok-acc2" and list -c -w --claude under AGYR_RESPONSIVE=1
+# Wide mode keeps both Claude limits in the full, compact and vertical layouts.
 for w in 250 200 150 120 100 80 60 50 40 30; do
-  out="$(FAKE_ARGON_TOKENS="tok-acc2" AGYR_RESPONSIVE=1 AGYR_COLUMNS=$w "$ACCT" list -c -w --claude)"
+  out="$(AGYR_RESPONSIVE=1 AGYR_COLUMNS=$w "$ACCT" list -c -w)"
   over=0
   while IFS= read -r line; do
     if [ "${#line}" -gt "$w" ]; then over=1; fi
   done <<<"$out"
   eq "wide responsive $w: no line wider than $w" "0" "$over"
 
-  if [ "$w" -ge 120 ]; then
-    has "wide responsive $w: ARGON header present" "ARGON" "$out"
-    has "wide responsive $w: CLAUDE header present" "CLAUDE" "$out"
-    hasnt "wide responsive $w: no columns hidden note" "columns hidden" "$out"
-  fi
-
-  if [ "$w" -le 60 ]; then
-    has "wide responsive $w: ARGON line present" "ARGON" "$out"
-    has "wide responsive $w: CLAUDE line present" "CLAUDE" "$out"
-  fi
+  has "wide responsive $w: CLAUDE 5H is visible" "CLAUDE 5H" "$out"
+  has "wide responsive $w: CLAUDE WEEK is visible" "CLAUDE WEEK" "$out"
+  hasnt "wide responsive $w: no columns hidden note" "columns hidden" "$out"
 done
 
 # agyr test responsive

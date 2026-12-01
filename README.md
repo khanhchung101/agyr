@@ -78,8 +78,8 @@ AI agents installing this repository should follow [AGENT.MCP.md](AGENT.MCP.md).
 
 ```bash
 agyr list                  # Show real-time quota table for all accounts (* = active; 0 tokens)
-agyr list --claude         # Include Claude 5-hour and weekly quota columns
-agyr list -w               # Wide format: prevent auto-collapsing optional model columns
+agyr list -w               # Show Gemini and Claude/GPT quotas, adapting to terminal width
+agyr list --claude         # Show Claude/GPT quota in the standard layout if it fits
 agyr list -c               # Display cached quota data without making API calls
 agyr use <name>            # Switch active account to <name>
 agyr save <name>           # Save current interactive sign-in as an account slot

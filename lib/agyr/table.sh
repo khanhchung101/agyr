@@ -87,28 +87,25 @@ acct_status() {
   else st="ready"; sc="$G"; fi
 }
 
-# Print the table from state. $1 = names of accounts that failed to measure, $2 = 1 if measured just now.
+# Print the table from state. $1 = failed accounts, $2 = live, $3 = wide, $4 = explicit Claude flag.
 print_table() {
-  local failed=" $1 " live="$2" t cur n g5 g5r gw gwr at until st sc oldest=0
+  local failed=" $1 " live="$2" is_wide="$3" want_claude="$4" t cur n g5 g5r gw gwr at until st sc oldest=0
   t="$(now)"; cur="$(real_owner)"
 
   local STATE_LOADED=1
   local -A s_locked=() s_cooldown=() q_has=()
   local -A q_g5=() q_g5r=() q_gw=() q_gwr=() q_at=()
-  local -A q_a5=() q_a5r=() q_aw=() q_awr=()
   local -A q_c5=() q_c5r=() q_cw=() q_cwr=()
-  local show_a5=0 show_aw=0 show_c5=0 show_cw=0
+  local show_c5=0 show_cw=0
 
   if [ -f "$STATE" ]; then
-    local first_line=1 c_n c_is_l c_cd c_has_q c_g5 c_g5r c_gw c_gwr c_at c_a5 c_a5r c_aw c_awr c_c5 c_c5r c_cw c_cwr
-    while IFS=$'\t' read -r c_n c_is_l c_cd c_has_q c_g5 c_g5r c_gw c_gwr c_at c_a5 c_a5r c_aw c_awr c_c5 c_c5r c_cw c_cwr; do
+    local first_line=1 c_n c_is_l c_cd c_has_q c_g5 c_g5r c_gw c_gwr c_at c_c5 c_c5r c_cw c_cwr
+    while IFS=$'\t' read -r c_n c_is_l c_cd c_has_q c_g5 c_g5r c_gw c_gwr c_at c_c5 c_c5r c_cw c_cwr; do
       if [ "$first_line" = 1 ]; then
         first_line=0
-        show_a5="$c_n"
-        show_aw="$c_is_l"
-        if [ -n "${AGYR_CLAUDE:-}" ]; then
-          show_c5="$c_cd"
-          show_cw="$c_has_q"
+        if [ "$is_wide" = 1 ] || [ "$want_claude" = 1 ]; then
+          show_c5="$c_n"
+          show_cw="$c_is_l"
         fi
         continue
       fi
@@ -122,10 +119,6 @@ print_table() {
         [ "$c_gw" != "-" ] && q_gw["$c_n"]="$c_gw" || :
         q_gwr["$c_n"]="$c_gwr"
         q_at["$c_n"]="$c_at"
-        [ "$c_a5" != "-" ] && q_a5["$c_n"]="$c_a5" || :
-        q_a5r["$c_n"]="$c_a5r"
-        [ "$c_aw" != "-" ] && q_aw["$c_n"]="$c_aw" || :
-        q_awr["$c_n"]="$c_awr"
         [ "$c_c5" != "-" ] && q_c5["$c_n"]="$c_c5" || :
         q_c5r["$c_n"]="$c_c5r"
         [ "$c_cw" != "-" ] && q_cw["$c_n"]="$c_cw" || :
@@ -134,8 +127,6 @@ print_table() {
     done < <(jq -r '
       (
         [
-          ([.quota[]? | select(.a5 != null)] | length),
-          ([.quota[]? | select(.aw != null)] | length),
           ([.quota[]? | select(.c5 != null)] | length),
           ([.quota[]? | select(.cw != null)] | length)
         ] | @tsv
@@ -157,10 +148,6 @@ print_table() {
           ($q[$n].gw // "-"),
           ($q[$n].gwr // 0),
           ($q[$n].at // 0),
-          ($q[$n].a5 // "-"),
-          ($q[$n].a5r // 0),
-          ($q[$n].aw // "-"),
-          ($q[$n].awr // 0),
           ($q[$n].c5 // "-"),
           ($q[$n].c5r // 0),
           ($q[$n].cw // "-"),
@@ -199,20 +186,17 @@ print_table() {
   }
 
   local is_tty=0; [ -t 1 ] && is_tty=1
-  local is_wide=0; [ -n "${AGYR_WIDE:-}" ] && is_wide=1
   local tw; tw="$(term_width_known "$is_tty")"
   local G Y R Z BG_ALT ALL_RST
   init_table_colors "$tw"
 
-  local claude_hidden=0 argon_hidden=0
+  local claude_hidden=0
   local status_dash=45 status_pad=43
   local layout_tier=1 # 1: full, 2: compact, 3: vertical
 
   if [ "$tw" -gt 0 ]; then
     while :; do
       local num_extra=0
-      [ "$show_a5" -gt 0 ] && num_extra=$((num_extra + 1)) || :
-      [ "$show_aw" -gt 0 ] && num_extra=$((num_extra + 1)) || :
       [ "$show_c5" -gt 0 ] && num_extra=$((num_extra + 1)) || :
       [ "$show_cw" -gt 0 ] && num_extra=$((num_extra + 1)) || :
       local extra_w=$((num_extra * 28))
@@ -224,8 +208,6 @@ print_table() {
         layout_tier=2; break
       elif [ "$show_c5" -gt 0 ] || [ "$show_cw" -gt 0 ]; then
         claude_hidden=1; show_c5=0; show_cw=0
-      elif [ "$show_a5" -gt 0 ] || [ "$show_aw" -gt 0 ]; then
-        argon_hidden=1; show_a5=0; show_aw=0
       else
         layout_tier=2; break
       fi
@@ -258,8 +240,6 @@ print_table() {
     if [ "$layout_tier" -eq 2 ]; then cell_fn="cell_compact"; col_quota_w=16; fi
 
     local cols=( "ACCOUNT" "$acct_w" "GEMINI 5H" "$col_quota_w" "GEMINI WEEK" "$col_quota_w" )
-    [ "$show_a5" -gt 0 ] && cols+=( "ARGON 5H" "$col_quota_w" ) || :
-    [ "$show_aw" -gt 0 ] && cols+=( "ARGON WEEK" "$col_quota_w" ) || :
     [ "$show_c5" -gt 0 ] && cols+=( "CLAUDE 5H" "$col_quota_w" ) || :
     [ "$show_cw" -gt 0 ] && cols+=( "CLAUDE WEEK" "$col_quota_w" ) || :
     cols+=( "STATUS" "$status_pad" )
@@ -292,17 +272,9 @@ print_table() {
       [ "${#an_disp}" -gt "$acct_nw" ] && an_disp="${an_disp:0:$((acct_nw - 1))}…"
       printf -v ncell '%-*s %s' "$acct_g" "$mk" "$an_disp"
 
-      local extra="" a5="" a5r=0 aw="" awr=0 c5="" c5r=0 cw="" cwr=0
-      if [ -n "${q_has["$n"]:-}" ]; then
-        c5="${q_c5["$n"]:-}"; c5r="${q_c5r["$n"]:-0}"
-        cw="${q_cw["$n"]:-}"; cwr="${q_cwr["$n"]:-0}"
-        a5="${q_a5["$n"]:-}"; a5r="${q_a5r["$n"]:-0}"
-        aw="${q_aw["$n"]:-}"; awr="${q_awr["$n"]:-0}"
-      fi
-      [ "$show_a5" -gt 0 ] && extra+=" │ $($cell_fn "$a5" "${a5r:-0}")" || :
-      [ "$show_aw" -gt 0 ] && extra+=" │ $($cell_fn "$aw" "${awr:-0}")" || :
-      [ "$show_c5" -gt 0 ] && extra+=" │ $($cell_fn "$c5" "${c5r:-0}")" || :
-      [ "$show_cw" -gt 0 ] && extra+=" │ $($cell_fn "$cw" "${cwr:-0}")" || :
+      local extra=""
+      [ "$show_c5" -gt 0 ] && extra+=" │ $($cell_fn "${q_c5["$n"]:-}" "${q_c5r["$n"]:-0}")" || :
+      [ "$show_cw" -gt 0 ] && extra+=" │ $($cell_fn "${q_cw["$n"]:-}" "${q_cwr["$n"]:-0}")" || :
 
       local st_disp="$st"
       [ "${#st}" -gt "$status_pad" ] && st_disp="${st:0:$((status_pad - 1))}…"
@@ -379,26 +351,16 @@ print_table() {
       print_vert_quota "GEMINI 5H" "$g5" "$g5r"
       print_vert_quota "GEMINI WEEK" "$gw" "$gwr"
 
-      local a5="" a5r=0 aw="" awr=0 c5="" c5r=0 cw="" cwr=0
-      if [ -n "${q_has["$n"]:-}" ]; then
-        c5="${q_c5["$n"]:-}"; c5r="${q_c5r["$n"]:-0}"
-        cw="${q_cw["$n"]:-}"; cwr="${q_cwr["$n"]:-0}"
-        a5="${q_a5["$n"]:-}"; a5r="${q_a5r["$n"]:-0}"
-        aw="${q_aw["$n"]:-}"; awr="${q_awr["$n"]:-0}"
+      if [ "$show_c5" -gt 0 ] && [ -n "${q_c5["$n"]:-}" ]; then
+        print_vert_quota "CLAUDE 5H" "${q_c5["$n"]}" "${q_c5r["$n"]:-0}"
       fi
-
-      if [ "$argon_hidden" -eq 0 ]; then
-        [ -n "$a5" ] && print_vert_quota "ARGON 5H" "$a5" "${a5r:-0}"
-        [ -n "$aw" ] && print_vert_quota "ARGON WEEK" "$aw" "${awr:-0}"
-      fi
-      if [ -n "${AGYR_CLAUDE:-}" ] && [ "$claude_hidden" -eq 0 ]; then
-        [ -n "$c5" ] && print_vert_quota "CLAUDE 5H" "$c5" "${c5r:-0}"
-        [ -n "$cw" ] && print_vert_quota "CLAUDE WEEK" "$cw" "${cwr:-0}"
+      if [ "$show_cw" -gt 0 ] && [ -n "${q_cw["$n"]:-}" ]; then
+        print_vert_quota "CLAUDE WEEK" "${q_cw["$n"]}" "${q_cwr["$n"]:-0}"
       fi
     done < <(rows_for_list "$failed")
   fi
 
-  [ "$is_wide" = 0 ] && print_hidden_note "list" "$claude_hidden" "$argon_hidden" "$tw"
+  print_hidden_note "list" "$claude_hidden" 0 "$tw"
   print_tier_note "list" "$layout_tier" "$is_wide" "$tw"
 
   if [ -n "$LIVE" ] && [ -z "$cur" ]; then

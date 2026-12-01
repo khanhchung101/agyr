@@ -42,7 +42,7 @@ measure_one() {
 # Fails if the Gemini numbers are missing.
 quota_ingest() {
   local name="$1" raw="$2" grp metric pct reset epoch g5="" g5r=0 gw="" gwr=0 g5off=0
-  local c5=null c5r=null cw=null cwr=null # Claude / GPT limits: kept only for accounts that also report Gemini 4 Argon
+  local c5=null c5r=null cw=null cwr=null # Claude / GPT limits, when reported
   local a5=null a5r=null aw=null awr=null # Gemini 4 Argon (only some accounts have it): null = no such limit reported
   while IFS=$'\t' read -r grp metric pct reset; do
     case "$grp|$metric" in
@@ -79,8 +79,6 @@ quota_ingest() {
   [[ "$g5" =~ ^-?[0-9]+$ && "$gw" =~ ^[0-9]+$ ]] || return 1
   [[ "$a5" == null || "$a5" =~ ^[0-9]+$ ]] || { a5=null; a5r=null; }
   [[ "$aw" == null || "$aw" =~ ^[0-9]+$ ]] || { aw=null; awr=null; }
-  # only accounts that have Gemini 4 Argon get the Claude columns
-  if [ "$a5" == null ] && [ "$aw" == null ]; then c5=null; c5r=null; cw=null; cwr=null; fi
   [[ "$c5" == null || "$c5" =~ ^[0-9]+$ ]] || { c5=null; c5r=null; }
   [[ "$cw" == null || "$cw" =~ ^[0-9]+$ ]] || { cw=null; cwr=null; }
   state_update '.quota[$n]={at:$t,g5:$a,g5r:$ar,gw:$b,gwr:$br,a5:$x5,a5r:$x5r,aw:$xw,awr:$xwr,c5:$y5,c5r:$y5r,cw:$yw,cwr:$ywr}' --arg n "$name" --argjson t "$(now)" \
