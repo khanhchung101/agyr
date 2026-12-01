@@ -25,4 +25,20 @@ eq "list -c --claude: still includes Claude" "$cached" "$("$ACCT" list -c --clau
 eq "list -cw --claude: same as list -cw" "$cached" "$("$ACCT" list -cw --claude)"
 eq "cached commands: no agy calls" "$calls" "$(lines)"
 
+# An epoch-zero reset is agy's placeholder when Claude has no scheduled reset.
+FAKE_CLAUDE_5H_RESET="1970-01-01T00:00:00Z" "$ACCT" list >/dev/null
+for width in 200 120; do
+  out="$(AGYR_RESPONSIVE=1 AGYR_COLUMNS="$width" "$ACCT" list -cw)"
+  cell="$(awk -F '│' '$2 ~ / acc1 / {gsub(/^ +| +$/, "", $5); print $5}' <<<"$out")"
+  eq "list -cw ($width cols): Claude 5H percent with no reset time" "100%" "$cell"
+done
+out="$(AGYR_RESPONSIVE=1 AGYR_COLUMNS=50 "$ACCT" list -cw)"
+cell="$(sed -n 's/^ *CLAUDE 5H *//p' <<<"$out" | head -n 1)"
+eq "list -cw (50 cols): Claude 5H percent with no reset time" "100%" "$cell"
+
+FAKE_CLAUDE_5H_RESET="1970-01-02T00:00:00Z" "$ACCT" list >/dev/null
+out="$("$ACCT" list -cw)"
+cell="$(awk -F '│' '$2 ~ / acc1 / {gsub(/^ +| +$/, "", $5); print $5}' <<<"$out")"
+eq "list -cw: Claude 5H with an expired reset stays blank" "-" "$cell"
+
 exit 0

@@ -174,15 +174,26 @@ print_table() {
     if [ "$1" -le 10 ]; then c="$R"; elif [ "$1" -le 40 ]; then c="$Y"; fi
     printf '%s%3s%%%s' "$c" "$1" "$Z"
   }
-  cell() { # $1 = % left (-1 = limit disabled), $2 = reset time (epoch)
-    if [ "$1" = -1 ]; then printf '%4s  %-19s' 'off' ''
-    elif [ -z "$1" ] || [ "$2" -le "$t" ]; then printf '%4s  %-19s' '-' ''
-    else printf '%s  %-19s' "$(pct "$1")" "$(fmt_time "$2")"; fi
+  quota_unavailable() { # $1 = % left, $2 = reset epoch, $3 = allow epoch 0 as no reset scheduled
+    [ -z "$1" ] || { [ "$2" -le "$t" ] && [ "$2:${3:-}" != "0:no-reset" ]; }
   }
-  cell_compact() { # $1 = % left (-1 = limit disabled), $2 = reset time (epoch)
+  cell() { # $1 = % left (-1 = limit disabled), $2 = reset epoch, $3 = optional no-reset flag
+    local reset=""
+    if [ "$1" = -1 ]; then printf '%4s  %-19s' 'off' ''
+    elif quota_unavailable "$@"; then printf '%4s  %-19s' '-' ''
+    else
+      if [ "$2" -ne 0 ]; then reset="$(fmt_time "$2")"; fi
+      printf '%s  %-19s' "$(pct "$1")" "$reset"
+    fi
+  }
+  cell_compact() { # same arguments as cell
+    local reset=""
     if [ "$1" = -1 ]; then printf '%4s  %-10s' 'off' ''
-    elif [ -z "$1" ] || [ "$2" -le "$t" ]; then printf '%4s  %-10s' '-' ''
-    else printf '%s %-11s' "$(pct "$1")" "$(fmt_short_time "$2")"; fi
+    elif quota_unavailable "$@"; then printf '%4s  %-10s' '-' ''
+    else
+      if [ "$2" -ne 0 ]; then reset="$(fmt_short_time "$2")"; fi
+      printf '%s %-11s' "$(pct "$1")" "$reset"
+    fi
   }
 
   local is_tty=0; [ -t 1 ] && is_tty=1
@@ -273,7 +284,7 @@ print_table() {
       printf -v ncell '%-*s %s' "$acct_g" "$mk" "$an_disp"
 
       local extra=""
-      [ "$show_c5" -gt 0 ] && extra+=" │ $($cell_fn "${q_c5["$n"]:-}" "${q_c5r["$n"]:-0}")" || :
+      [ "$show_c5" -gt 0 ] && extra+=" │ $($cell_fn "${q_c5["$n"]:-}" "${q_c5r["$n"]:-0}" no-reset)" || :
       [ "$show_cw" -gt 0 ] && extra+=" │ $($cell_fn "${q_cw["$n"]:-}" "${q_cwr["$n"]:-0}")" || :
 
       local st_disp="$st"
@@ -284,7 +295,7 @@ print_table() {
   else # layout_tier == 3: vertical blocks
     local col_w=11 block_idx=0 snap
     if [ "$tw" -ge 45 ] && [ "$max_nl" -gt 11 ]; then col_w="$max_nl"; fi
-    print_vert_quota() { # $1 = label, $2 = val, $3 = reset epoch
+    print_vert_quota() { # $1 = label, $2 = val, $3 = reset epoch, $4 = optional no-reset flag
       local qlbl="$1" qval="$2" qepoch="${3:-0}" qpfx
       if [ "$tw" -gt 0 ] && [ "$tw" -lt 35 ]; then printf -v qpfx '%*s %s ' "$acct_g" "" "$qlbl"
       else printf -v qpfx '%*s %-*s  ' "$acct_g" "" "$col_w" "$qlbl"; fi
@@ -296,7 +307,8 @@ print_table() {
 
       local cell_out=""
       if [ "$qval" = -1 ]; then cell_out=" off"
-      elif [ -z "$qval" ] || [ "$qepoch" -le "$t" ]; then cell_out="   -"
+      elif quota_unavailable "$qval" "$qepoch" "${4:-}"; then cell_out="   -"
+      elif [ "$qepoch" -eq 0 ]; then cell_out="$(pct "$qval")"
       elif [ "$tw" -le 0 ] || [ $((qpfx_len + 25)) -le "$tw" ]; then cell_out="$(printf '%s  %s' "$(pct "$qval")" "$(fmt_time "$qepoch")")"
       else
         local s_time; s_time="$(fmt_short_time "$qepoch")"
@@ -352,7 +364,7 @@ print_table() {
       print_vert_quota "GEMINI WEEK" "$gw" "$gwr"
 
       if [ "$show_c5" -gt 0 ] && [ -n "${q_c5["$n"]:-}" ]; then
-        print_vert_quota "CLAUDE 5H" "${q_c5["$n"]}" "${q_c5r["$n"]:-0}"
+        print_vert_quota "CLAUDE 5H" "${q_c5["$n"]}" "${q_c5r["$n"]:-0}" no-reset
       fi
       if [ "$show_cw" -gt 0 ] && [ -n "${q_cw["$n"]:-}" ]; then
         print_vert_quota "CLAUDE WEEK" "${q_cw["$n"]}" "${q_cwr["$n"]:-0}"
