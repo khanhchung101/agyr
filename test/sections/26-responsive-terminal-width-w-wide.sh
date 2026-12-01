@@ -237,11 +237,11 @@ for w in 250 200 150 120 100 80 60 50 40 30; do
   fi
 done
 
-# Wide mode with Argon: acc1 and acc3 show Claude values (not "-") and Argon/Claude drops are reflected
+# Wide mode with Argon quota data: Claude drops and Argon stays unchanged.
 setup
 out="$(FAKE_ARGON_TOKENS="tok-acc2" AGYR_COLOR=never AGYR_RESPONSIVE=1 AGYR_COLUMNS=250 "$ACCT" test -w 2>/dev/null)"
 has "test -w with argon (250): acc1 Claude 5H (100%>99%)" "100%>99%" "$(grep '  acc1 ' <<<"$out")"
-has "test -w with argon (250): acc2 Argon (45%>44%)" "45%>44%" "$(grep '  acc2 ' <<<"$out")"
+has "test -w with argon (250): acc2 Argon (45%>45%)" "45%>45%" "$(grep '  acc2 ' <<<"$out")"
 has "test -w with argon (250): acc2 Claude 5H (100%>99%)" "100%>99%" "$(grep '  acc2 ' <<<"$out")"
 has "test -w with argon (250): acc3 Claude 5H (100%>99%)" "100%>99%" "$(grep '  acc3 ' <<<"$out")"
 

@@ -15,8 +15,7 @@ hi_call() {
   printf '%s\n' "$res"
 }
 
-# One "Hi" on gemini-4-hydrogen-low (lowest effort of the Hydrogen model agy tasks use, to keep cost down); with -w
-# (AGYR_WIDE) also send "Hi" on gemini-4-argon-low and claude-sonnet-5-5-low for every account.
+# One "Hi" on gemini-4-hydrogen-low per account, plus claude-sonnet-5-5-low in wide mode.
 # the probe measure_all runs for 'agyr test': quota before, "Hi" call(s), quota after (prints the raw quota output of the last one)
 test_probe() {
   local home="$1" agyhome="$2" name="$3" t0 res
@@ -25,9 +24,6 @@ test_probe() {
   res="$(hi_call "$home" "$agyhome" gemini-4-hydrogen-low)" || res="NO_RESULT"$'\x1f'$'\x1f'
   printf '%s\x1f%s\n' "$res" "$(($(date +%s) - t0))" >"$TEST_DIR/$name.hi"
   if [ -n "${AGYR_WIDE:-}" ]; then
-    t0="$(date +%s)"
-    res="$(hi_call "$home" "$agyhome" gemini-4-argon-low)" || res="NO_RESULT"$'\x1f'$'\x1f'
-    printf '%s\x1f%s\n' "$res" "$(($(date +%s) - t0))" >"$TEST_DIR/$name.hi.argon"
     t0="$(date +%s)"
     res="$(hi_call "$home" "$agyhome" claude-sonnet-5-5-low)" || res="NO_RESULT"$'\x1f'$'\x1f'
     printf '%s\x1f%s\n' "$res" "$(($(date +%s) - t0))" >"$TEST_DIR/$name.hi.claude"
@@ -42,10 +38,6 @@ test_ingest() {
   quota_ingest "$name" "$raw" || return 1
   st="$(cut -d$'\x1f' -f1 "$TEST_DIR/$name.hi" 2>/dev/null)"
   [ "$st" = SUCCESS ] || return 1
-  if [ -f "$TEST_DIR/$name.hi.argon" ]; then
-    st="$(cut -d$'\x1f' -f1 "$TEST_DIR/$name.hi.argon" 2>/dev/null)"
-    [ "$st" = SUCCESS ] || return 1
-  fi
   if [ -f "$TEST_DIR/$name.hi.claude" ]; then
     st="$(cut -d$'\x1f' -f1 "$TEST_DIR/$name.hi.claude" 2>/dev/null)"
     [ "$st" = SUCCESS ] || return 1
@@ -54,19 +46,9 @@ test_ingest() {
 }
 
 read_hi_result() {
-  local n="$1" st="" resp="" err="" secs="" ast="" aresp="" aerr="" asecs="" cst="" cresp="" cerr="" csecs=""
-  local has_extra=0
+  local n="$1" st="" resp="" err="" secs="" cst="" cresp="" cerr="" csecs=""
   IFS=$'\x1f' read -r st resp err secs <"$TEST_DIR/$n.hi" || true
-  if [ -f "$TEST_DIR/$n.hi.argon" ]; then
-    has_extra=1
-    IFS=$'\x1f' read -r ast aresp aerr asecs <"$TEST_DIR/$n.hi.argon" || true
-  fi
-  if [ -f "$TEST_DIR/$n.hi.claude" ]; then
-    has_extra=1
-    IFS=$'\x1f' read -r cst cresp cerr csecs <"$TEST_DIR/$n.hi.claude" || true
-  fi
-
-  if [ "$has_extra" -eq 0 ]; then
+  if [ ! -f "$TEST_DIR/$n.hi.claude" ]; then
     if [ "$st" = SUCCESS ]; then
       txt="ok in ${secs}s"
       if [ -n "$resp" ]; then txt="$txt: \"${resp:0:24}\""; fi
@@ -79,26 +61,21 @@ read_hi_result() {
       hcol="$R"
     fi
   else
+    IFS=$'\x1f' read -r cst cresp cerr csecs <"$TEST_DIR/$n.hi.claude" || true
     if [ "$st" = NO_RESULT ] || [ -z "$st" ]; then
       txt="failed (gemini): agy gave no answer (${secs:-?}s)"
       hcol="$R"
     elif [ "$st" != SUCCESS ]; then
       txt="failed (gemini): ${err:-$st}"
       hcol="$R"
-    elif [ -f "$TEST_DIR/$n.hi.argon" ] && { [ "$ast" = NO_RESULT ] || [ -z "$ast" ]; }; then
-      txt="failed (argon): agy gave no answer (${asecs:-?}s)"
-      hcol="$R"
-    elif [ -f "$TEST_DIR/$n.hi.argon" ] && [ "$ast" != SUCCESS ]; then
-      txt="failed (argon): ${aerr:-$ast}"
-      hcol="$R"
-    elif [ -f "$TEST_DIR/$n.hi.claude" ] && { [ "$cst" = NO_RESULT ] || [ -z "$cst" ]; }; then
+    elif [ "$cst" = NO_RESULT ] || [ -z "$cst" ]; then
       txt="failed (claude): agy gave no answer (${csecs:-?}s)"
       hcol="$R"
-    elif [ -f "$TEST_DIR/$n.hi.claude" ] && [ "$cst" != SUCCESS ]; then
+    elif [ "$cst" != SUCCESS ]; then
       txt="failed (claude): ${cerr:-$cst}"
       hcol="$R"
     else
-      txt="ok in ${secs}s"
+      txt="Claude ok in ${csecs}s, Gemini ok in ${secs}s"
       if [ -n "$resp" ]; then txt="$txt: \"${resp:0:24}\""; fi
       hcol="$G"
     fi
@@ -404,7 +381,7 @@ print_test_table() {
       fi
 
       local hi_out="$txt"
-      if [ "$layout_tier" -eq 2 ] && [ "${#hi_out}" -gt "$hi_pad" ]; then
+      if [ "${#hi_out}" -gt "$hi_pad" ]; then
         hi_out="${hi_out:0:$((hi_pad - 1))}…"
       fi
       printf '%s│ %-*s │ %s%-*s%s │ %-12s │ %-*s%s │%s\n' "$row_bg" "$acct_w" "$ncell" "$hcol" "$hi_pad" "$hi_out" "$Z" "$g_val" "$rst_pad" "$reset_disp" "$extra" "$ALL_RST"
@@ -619,7 +596,11 @@ cmd_test() {
     echo "nothing to do: every account is on cooldown (name an account to send it \"Hi\" anyway: agyr test <name>)"
     return 0
   fi
-  echo "Sending \"Hi\" to ${#names[@]} account(s): one real request each, so it uses a little quota..." >&2
+  if [ -n "${AGYR_WIDE:-}" ]; then
+    echo "Sending \"Hi\" on Gemini and Claude to ${#names[@]} account(s) (2 real requests per account)..." >&2
+  else
+    echo "Sending \"Hi\" to ${#names[@]} account(s): one real request each, so it uses a little quota..." >&2
+  fi
   TEST_DIR="$(mktemp -d)"
   PROBE_FN=test_probe INGEST_FN=test_ingest
   measure_all "${names[@]}"

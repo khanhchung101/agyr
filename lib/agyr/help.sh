@@ -236,8 +236,8 @@ account that had not been used, the Hi did not start a new window.
 
 For each account it measures the quota (0 tokens), sends one "Hi" with 'agy -p Hi' on gemini-4-hydrogen-low (the lowest-effort
 variant of the Hydrogen model agy tasks use; no tools, empty temporary directory, nothing of yours is read), then measures
-again. With -w, it also sends "Hi" on gemini-4-argon-low and claude-sonnet-5-5-low to every account (3 real requests per
-account). The table shows the reply (or the error), the 5-hour % before>after and the reset time; with -w it also shows
+again. With -w, it also sends "Hi" on claude-sonnet-5-5-low to every tested account (2 real requests per account).
+The table shows the reply (or the error), the 5-hour % before>after and the reset time. With -w it also shows
 CLAUDE 5H and CLAUDE RESETS for every account (and accounts that have Gemini 4 Argon in their quota get the ARGON columns).
 The accounts are handled like in 'agyr list' (in parallel on Linux, one after the other on Windows), the login in use is
 never touched, and the saved quota data is updated.
@@ -247,7 +247,7 @@ A locked account ('agyr lock') is tested like any other, with or without names: 
 the table marks it with '!!' before its name, as in 'agyr list'.
 
 Options:
-  -w, --wide     also send Hi on gemini-4-argon-low and claude-sonnet-5-5-low to every account (3 real requests per account),
+  -w, --wide     also send Hi on claude-sonnet-5-5-low (2 real requests per account),
                  show CLAUDE columns for every account, and never hide columns; adapts to terminal width
 
 Exit code: 0 if every tried account answered, 1 if some did not.
