@@ -109,6 +109,8 @@ last); this is the order in which the weekly limits free up.
   CLAUDE 5H / CLAUDE WEEK  shared Claude and GPT limits, shown when reported and requested with -w or --claude
   STATUS       ready | low (10% or less left) | weekly limit reached, <time> left (the 5-hour limit then shows 'off':
                it does not apply) | cooldown, <time> left | not measured | stale, past reset time | measure failed
+  TOTAL (N)    bottom summary row summing remaining quota across N measured accounts (e.g. 850%/1000%, % used) with
+               STATUS and Pace lines below estimating whether current burn speed finishes before reset or leaves spare %
 
 An account at 0% automatically gets a cooldown until its reset time; an account with quota left has its cooldown cleared.
 Colours: green above 40%, yellow 11-40%, red 10% or less. Only on a terminal (see NO_COLOR and AGYR_COLOR).

@@ -246,6 +246,226 @@ print_table() {
   fi
 
   local any_locked=0
+  local -a tot_rem=(0 0 0 0) tot_cap=(0 0 0 0) tot_active_cap=(0 0 0 0) tot_rate_used=(0 0 0 0)
+  local -a tot_wall_el=(0 0 0 0) tot_wleft_num=(0 0 0 0) tot_wleft_den=(0 0 0 0)
+  local -a tot_min_left=(0 0 0 0)
+
+  fmt_pace_dur() {
+    local s="$1"
+    if [ "$s" -ge 86400 ]; then
+      local d=$((s / 86400)) h=$(((s % 86400) / 3600))
+      if [ "$h" -gt 0 ]; then printf '%dd%dh' "$d" "$h"; else printf '%dd' "$d"; fi
+    elif [ "$s" -ge 3600 ]; then
+      local h=$((s / 3600)) m=$(((s % 3600) / 60))
+      if [ "$m" -gt 0 ]; then printf '%dh%dm' "$h" "$m"; else printf '%dh' "$h"; fi
+    elif [ "$s" -ge 60 ]; then
+      printf '%dm' $((s / 60))
+    else
+      printf '<1m'
+    fi
+  }
+
+  pool_accum_metric() {
+    local idx="$1" val="$2" rst="$3" win="$4" nr="${5:-}"
+    if [ "$val" = -1 ]; then
+      tot_cap[$idx]=$((tot_cap[$idx] + 100))
+      return
+    fi
+    if quota_unavailable "$val" "$rst" "$nr"; then return; fi
+    tot_rem[$idx]=$((tot_rem[$idx] + val))
+    tot_cap[$idx]=$((tot_cap[$idx] + 100))
+    tot_active_cap[$idx]=$((tot_active_cap[$idx] + 100))
+    if [ "$rst" -gt "$t" ]; then
+      local used_i=$((100 - val))
+      local left_i=$((rst - t))
+      local el_i=$((win - left_i))
+      [ "$el_i" -lt 0 ] && el_i=0
+      [ "$el_i" -gt "$win" ] && el_i="$win"
+      if [ "${tot_min_left[$idx]}" -eq 0 ] || [ "$left_i" -lt "${tot_min_left[$idx]}" ]; then
+        tot_min_left[$idx]="$left_i"
+      fi
+      tot_rate_used[$idx]=$((tot_rate_used[$idx] + used_i))
+      if [ "$used_i" -gt 0 ] && [ "$el_i" -gt "${tot_wall_el[$idx]}" ]; then
+        tot_wall_el[$idx]="$el_i"
+      fi
+      if [ "$val" -gt 0 ]; then
+        tot_wleft_num[$idx]=$((tot_wleft_num[$idx] + val * left_i))
+        tot_wleft_den[$idx]=$((tot_wleft_den[$idx] + val))
+      fi
+    fi
+  }
+
+  pool_accum_slot() {
+    local slot="$1" slot_g5="$2" slot_g5r="$3" slot_gw="$4" slot_gwr="$5"
+    [ -n "${q_has["$slot"]:-}" ] && [[ "$failed" != *" $slot "* ]] && [ -n "$slot_g5" ] || return 0
+    if [ "$slot_g5" = -1 ]; then
+      [ "$slot_gwr" -gt "$t" ] && pool_accum_metric 0 -1 0 18000 || :
+    else
+      pool_accum_metric 0 "$slot_g5" "$slot_g5r" 18000
+    fi
+    pool_accum_metric 1 "$slot_gw" "$slot_gwr" 604800
+    [ "$show_c5" -gt 0 ] && pool_accum_metric 2 "${q_c5["$slot"]:-}" "${q_c5r["$slot"]:-0}" 18000 no-reset || :
+    [ "$show_cw" -gt 0 ] && pool_accum_metric 3 "${q_cw["$slot"]:-}" "${q_cwr["$slot"]:-0}" 604800 || :
+  }
+
+  pool_pace_eval() {
+    local idx="$1"
+    local rem="${tot_rem[$idx]}" cap="${tot_cap[$idx]}" active_cap="${tot_active_cap[$idx]}"
+    local r_used="${tot_rate_used[$idx]}" wall="${tot_wall_el[$idx]}"
+    local wn="${tot_wleft_num[$idx]}" wd="${tot_wleft_den[$idx]}"
+    local min_left="${tot_min_left[$idx]}"
+    local win=18000 unit="h" unit_secs=3600
+    if [ "$idx" -eq 1 ] || [ "$idx" -eq 3 ]; then win=604800; unit="d"; unit_secs=86400; fi
+    pace_kind="none" pace_full="no data" pace_short="n/a" pace_dur="" pace_detail=""
+    [ "$cap" -gt 0 ] || return 0
+    local used=$((cap - rem))
+    local burn_str="${r_used}%"
+    if [ "$active_cap" -gt 0 ]; then
+      local burn_pct=$(((r_used * 100 + active_cap / 2) / active_cap))
+      if [ "$active_cap" -eq "$cap" ]; then
+        burn_str="${r_used}%/${cap}% (${burn_pct}%)"
+      else
+        burn_str="${r_used}%/${active_cap}% (${burn_pct}% of active)"
+      fi
+    fi
+    if [ "$rem" -eq 0 ]; then
+      pace_kind="depleted"; pace_full="depleted"; pace_short="0%"
+      if [ "$min_left" -gt 0 ]; then
+        pace_detail="100% used -> depleted (earliest reset in $(fmt_pace_dur "$min_left"))"
+      else
+        pace_detail="100% used -> depleted"
+      fi
+      return 0
+    fi
+    if [ "$used" -eq 0 ] || [ "$r_used" -eq 0 ]; then
+      pace_kind="idle"; pace_full="idle"; pace_short="idle"
+      pace_detail="0% used -> idle (won't finish before reset)"
+      return 0
+    fi
+    if [ "$wall" -le 0 ]; then
+      pace_kind="started"; pace_full="just started"; pace_short="start"
+      pace_detail="${burn_str} used -> window just started (too early for pace)"
+      return 0
+    fi
+    if [ "$wd" -le 0 ]; then
+      pace_kind="no_reset"; pace_full="no reset time"; pace_short="n/a"
+      return 0
+    fi
+    local wleft=$((wn / wd))
+    if [ "$wleft" -le 0 ]; then
+      pace_kind="past"; pace_full="past reset"; pace_short="past"
+      return 0
+    fi
+    local rate=$(((r_used * unit_secs + wall / 2) / wall))
+    local rate_str="~${rate}%/${unit}"
+    [ "$rate" -eq 0 ] && rate_str="<1%/${unit}"
+    local wall_d wleft_d
+    wall_d="$(fmt_pace_dur "$wall")"
+    wleft_d="$(fmt_pace_dur "$wleft")"
+    if [ $((rem * wall)) -le $((r_used * wleft)) ]; then
+      local eta=$(((rem * wall + r_used / 2) / r_used))
+      local early=$((wleft - eta))
+      pace_dur="$(fmt_pace_dur "$eta")"
+      pace_kind="finish"
+      pace_full="out in ~${pace_dur}"
+      pace_short="out~${pace_dur}"
+      pace_detail="${burn_str} used in ${wall_d} (${rate_str}) -> runs out in ~${pace_dur} (~$(fmt_pace_dur "$early") before reset in ${wleft_d})"
+    else
+      local proj=$(((r_used * wleft + wall / 2) / wall))
+      local spare=$((rem - proj))
+      [ "$spare" -lt 0 ] && spare=0
+      local sp_pct=$(((spare * 100 + cap / 2) / cap))
+      pace_kind="spare"
+      pace_full="~${sp_pct}% left"
+      pace_short="~${sp_pct}%lft"
+      pace_detail="${burn_str} used in ${wall_d} (${rate_str}) -> ~${spare}%/${cap}% (~${sp_pct}%) left at reset in ${wleft_d} (won't finish before reset)"
+    fi
+  }
+
+  total_status_build() {
+    local pad="$1"
+    local pace_kind pace_full pace_short pace_dur pace_detail
+    pool_pace_eval 0; local k5="$pace_kind" f5="$pace_full" s5="$pace_short" d5="$pace_dur"
+    pool_pace_eval 1; local kw="$pace_kind" fw="$pace_full" sw="$pace_short" dw="$pace_dur"
+    tot_sc="$Y"
+    if [ "$k5" = depleted ] && [ "$kw" = depleted ]; then tot_sc="$R"
+    elif [ "$k5" = finish ] || [ "$kw" = finish ]; then tot_sc="$G"
+    fi
+
+    local full=""
+    if [ "$k5" = none ] && [ "$kw" = none ]; then
+      full="no data"
+    elif [ "$k5" = idle ] && [ "$kw" = idle ]; then
+      full="idle (0% used)"
+    elif [ "$k5" = depleted ] && [ "$kw" = depleted ]; then
+      full="depleted (100% used)"
+    elif [ "$k5" = finish ] && [ "$kw" = finish ]; then
+      full="5H: out ~${d5} | WK: out ~${dw} (<rst)"
+    elif [ "$k5" = spare ] && [ "$kw" = spare ]; then
+      full="5H: ${f5} | WK: ${fw} (at reset)"
+    elif [ "$k5" = finish ] && [ "$kw" = spare ]; then
+      full="5H: out in ~${d5} | WK: ${fw} at rst"
+    elif [ "$kw" = finish ] && [ "$k5" = spare ]; then
+      full="5H: ${f5} at rst | WK: out in ~${dw}"
+    else
+      full="5H: ${f5} | WK: ${fw}"
+      if { [ "$k5" = spare ] || [ "$kw" = spare ]; } && [ $((${#full} + 11)) -le "$pad" ]; then
+        full+=" (at reset)"
+      fi
+    fi
+
+    if [ "$pad" -le 0 ] || [ "${#full}" -le "$pad" ]; then
+      tot_st="$full"
+      return
+    fi
+    local mid="5H: ${f5/out in /out } | WK: ${fw/out in /out }"
+    if [ "${#mid}" -le "$pad" ]; then
+      tot_st="$mid"
+      return
+    fi
+    local compact="5H:${s5} WK:${sw}"
+    if [ "${#compact}" -le "$pad" ]; then
+      tot_st="$compact"
+    elif [ "$pad" -gt 1 ]; then
+      tot_st="${compact:0:$((pad - 1))}…"
+    else
+      tot_st="${compact:0:$pad}"
+    fi
+  }
+
+  print_pace_notes() {
+    local idx lbl pace_kind pace_full pace_short pace_dur pace_detail
+    for idx in 0 1; do
+      [ "${tot_cap[$idx]}" -gt 0 ] || continue
+      if [ "$idx" -eq 0 ]; then lbl="5H"; else lbl="WK"; fi
+      pool_pace_eval "$idx"
+      [ -n "$pace_detail" ] && wrap_text "Pace ${lbl}: ${pace_detail}" "$tw" || :
+    done
+  }
+
+  format_total_cell() {
+    local idx="$1" col_w="$2" tier="$3"
+    local rem="${tot_rem[$idx]}" cap="${tot_cap[$idx]}"
+    if [ "$cap" -eq 0 ]; then
+      if [ "$tier" -eq 2 ]; then printf '%4s  %-10s' '-' ''; else printf '%4s  %-19s' '-' ''; fi
+      return
+    fi
+    local used_pct=$((((cap - rem) * 100 + cap / 2) / cap))
+    local avg_rem=$((100 - used_pct))
+    local c="$G"
+    if [ "$avg_rem" -le 10 ]; then c="$R"; elif [ "$avg_rem" -le 40 ]; then c="$Y"; fi
+    local txt
+    if [ "$tier" -eq 2 ]; then
+      txt="${rem}% ${used_pct}% used"
+      [ "${#txt}" -gt "$col_w" ] && txt="${rem}% ${used_pct}%u"
+    else
+      txt="${rem}%/${cap}% (${used_pct}% used)"
+      [ "${#txt}" -gt "$col_w" ] && txt="${rem}%/${cap}% (${used_pct}%)"
+    fi
+    [ "${#txt}" -gt "$col_w" ] && txt="${txt:0:$((col_w - 1))}…"
+    printf '%s%-*s%s' "$c" "$col_w" "$txt" "$Z"
+  }
+
   if [ "$layout_tier" -le 2 ]; then
     local cell_fn="cell" col_quota_w=25
     if [ "$layout_tier" -eq 2 ]; then cell_fn="cell_compact"; col_quota_w=16; fi
@@ -275,6 +495,7 @@ print_table() {
       if [[ "$failed" == *" $n "* ]]; then g5=""; fi
       if [ -n "$g5" ] && { [ "$oldest" -eq 0 ] || [ "$at" -lt "$oldest" ]; }; then oldest=$at; fi
       acct_status "$n" "$g5" "$g5r" "$gw" "$gwr" "$failed" "$t"
+      pool_accum_slot "$n" "$g5" "$g5r" "$gw" "$gwr"
 
       mk=""
       [ "$n" = "$cur" ] && mk="*"
@@ -291,6 +512,18 @@ print_table() {
       [ "${#st}" -gt "$status_pad" ] && st_disp="${st:0:$((status_pad - 1))}…"
       printf '%s│ %-*s │ %s │ %s%s │ %s%-*s%s │%s\n' "$row_bg" "$acct_w" "$ncell" "$($cell_fn "$g5" "$g5r")" "$($cell_fn "$gw" "$gwr")" "$extra" "$sc" "$status_pad" "$st_disp" "$Z" "$ALL_RST"
     done < <(rows_for_list "$failed")
+
+    local tot_n=$(((tot_cap[1] > tot_cap[0] ? tot_cap[1] : tot_cap[0]) / 100))
+    local tot_lbl="TOTAL (${tot_n})"
+    if [ "${#tot_lbl}" -gt "$acct_nw" ]; then tot_lbl="TOTAL"; fi
+    if [ "${#tot_lbl}" -gt "$acct_nw" ]; then tot_lbl="${tot_lbl:0:$((acct_nw - 1))}…"; fi
+    local tot_ncell tot_extra="" tot_st="" tot_sc=""
+    printf -v tot_ncell '%-*s %s' "$acct_g" "" "$tot_lbl"
+    [ "$show_c5" -gt 0 ] && tot_extra+=" │ $(format_total_cell 2 "$col_quota_w" "$layout_tier")" || :
+    [ "$show_cw" -gt 0 ] && tot_extra+=" │ $(format_total_cell 3 "$col_quota_w" "$layout_tier")" || :
+    total_status_build "$status_pad"
+    echo "$mid"
+    printf '│ %-*s │ %s │ %s%s │ %s%-*s%s │%s\n' "$acct_w" "$tot_ncell" "$(format_total_cell 0 "$col_quota_w" "$layout_tier")" "$(format_total_cell 1 "$col_quota_w" "$layout_tier")" "$tot_extra" "$tot_sc" "$status_pad" "$tot_st" "$Z" "$ALL_RST"
     echo "$bot"
   else # layout_tier == 3: vertical blocks
     local col_w=11 block_idx=0 snap
@@ -324,6 +557,51 @@ print_table() {
       else printf '%s\n' "$full_line"; fi
     }
 
+    print_vert_total_line() {
+      local qlbl="$1" idx="$2" qpfx
+      if [ "$tw" -gt 0 ] && [ "$tw" -lt 35 ]; then printf -v qpfx '%*s %s ' "$acct_g" "" "$qlbl"
+      else printf -v qpfx '%*s %-*s  ' "$acct_g" "" "$col_w" "$qlbl"; fi
+      local qpfx_len=${#qpfx}
+      if [ "$tw" -gt 0 ] && [ "$qpfx_len" -ge "$tw" ]; then
+        if [ "$tw" -lt 30 ]; then printf '%s\n' "${qpfx:0:$tw}"; else printf '%s\n' "${qpfx:0:$((tw - 1))}…"; fi
+        return
+      fi
+      local cap="${tot_cap[$idx]}" rem="${tot_rem[$idx]}"
+      if [ "$cap" -eq 0 ]; then
+        printf '%s   -\n' "$qpfx"
+        return
+      fi
+      local used_pct=$((((cap - rem) * 100 + cap / 2) / cap))
+      local avg_rem=$((100 - used_pct))
+      local c="$G"
+      if [ "$avg_rem" -le 10 ]; then c="$R"; elif [ "$avg_rem" -le 40 ]; then c="$Y"; fi
+      local pace_kind pace_full pace_short pace_dur pace_detail
+      pool_pace_eval "$idx"
+      if [ "$pace_kind" = spare ]; then pace_full="$pace_full at reset"
+      elif [ "$pace_kind" = finish ]; then pace_full="runs $pace_full (<rst)"; fi
+      local q_full="${rem}%/${cap}% (${used_pct}% used)"
+      local q_mid="${rem}% (${used_pct}% used)"
+      local q_min="${rem}% ${used_pct}%u"
+      local cell_out=""
+      if [ "$tw" -le 0 ] || [ $((qpfx_len + ${#q_full} + 2 + ${#pace_full})) -le "$tw" ]; then
+        cell_out="${c}${q_full}${Z}  ${pace_full}"
+      elif [ $((qpfx_len + ${#q_full} + 2 + ${#pace_short})) -le "$tw" ]; then
+        cell_out="${c}${q_full}${Z}  ${pace_short}"
+      elif [ $((qpfx_len + ${#q_full})) -le "$tw" ]; then
+        cell_out="${c}${q_full}${Z}"
+      elif [ $((qpfx_len + ${#q_mid})) -le "$tw" ]; then
+        cell_out="${c}${q_mid}${Z}"
+      elif [ $((qpfx_len + ${#q_min})) -le "$tw" ]; then
+        cell_out="${c}${q_min}${Z}"
+      else
+        local avail=$((tw - qpfx_len))
+        if [ "$tw" -lt 30 ]; then cell_out="${c}${q_min:0:$avail}${Z}"
+        elif [ "$avail" -gt 1 ]; then cell_out="${c}${q_min:0:$((avail - 1))}…${Z}"
+        else cell_out=""; fi
+      fi
+      printf '%s%s\n' "$qpfx" "$cell_out"
+    }
+
     while read -r n; do
       [ "$block_idx" -gt 0 ] && echo ""
       block_idx=$((block_idx + 1))
@@ -338,6 +616,7 @@ print_table() {
       if [[ "$failed" == *" $n "* ]]; then g5=""; fi
       if [ -n "$g5" ] && { [ "$oldest" -eq 0 ] || [ "$at" -lt "$oldest" ]; }; then oldest=$at; fi
       acct_status "$n" "$g5" "$g5r" "$gw" "$gwr" "$failed" "$t"
+      pool_accum_slot "$n" "$g5" "$g5r" "$gw" "$gwr"
 
       mk=""
       [ "$n" = "$cur" ] && mk="*"
@@ -370,8 +649,31 @@ print_table() {
         print_vert_quota "CLAUDE WEEK" "${q_cw["$n"]}" "${q_cwr["$n"]:-0}"
       fi
     done < <(rows_for_list "$failed")
+
+    [ "$block_idx" -gt 0 ] && echo ""
+    local tot_n=$(((tot_cap[1] > tot_cap[0] ? tot_cap[1] : tot_cap[0]) / 100))
+    local tot_lbl="TOTAL (${tot_n})"
+    local pfx_str tot_st="" tot_sc=""
+    if [ "$tw" -gt 0 ] && [ "$tw" -lt 35 ]; then printf -v pfx_str '%-*s %s ' "$acct_g" "" "$tot_lbl"
+    else printf -v pfx_str '%-*s %-*s  ' "$acct_g" "" "$col_w" "$tot_lbl"; fi
+    if [ "$tw" -gt 0 ] && [ "${#pfx_str}" -ge "$tw" ]; then
+      if [ "$tw" -lt 30 ]; then pfx_str="${pfx_str:0:$tw}"; else pfx_str="${pfx_str:0:$((tw - 1))}…"; fi
+      tot_st=""
+    else
+      local avail_st=0
+      [ "$tw" -gt 0 ] && avail_st=$((tw - ${#pfx_str}))
+      total_status_build "$avail_st"
+    fi
+    if [ -n "$tot_st" ]; then printf '%s%s%s%s\n' "$pfx_str" "$tot_sc" "$tot_st" "$ALL_RST"
+    else printf '%s\n' "$pfx_str"; fi
+
+    print_vert_total_line "GEMINI 5H" 0
+    print_vert_total_line "GEMINI WEEK" 1
+    [ "$show_c5" -gt 0 ] && print_vert_total_line "CLAUDE 5H" 2 || :
+    [ "$show_cw" -gt 0 ] && print_vert_total_line "CLAUDE WEEK" 3 || :
   fi
 
+  print_pace_notes
   print_hidden_note "list" "$claude_hidden" 0 "$tw"
   print_tier_note "list" "$layout_tier" "$is_wide" "$tw"
 
