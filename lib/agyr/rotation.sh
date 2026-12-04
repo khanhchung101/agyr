@@ -98,7 +98,7 @@ cmd_rotate() {
   echo "reopen agy (it must be a new process) with: agyr -c"
 }
 
-# Run `agy -p /quota` (no model call, 0 tokens) with HOME = $1 (a temp dir holding a copy of the token);
+# Run `agy usage --json` (no model call, 0 tokens) with HOME = $1 (a temp dir holding a copy of the token);
 # print lines "<group>\t<metric>\t<percent>\t<reset time UTC>". Returns 1 on failure.
 # AGY_HOME is also pointed there so the fake agy in tests reads the right token; real agy ignores it.
 rows_by_week_reset() {

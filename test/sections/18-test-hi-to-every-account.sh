@@ -22,7 +22,7 @@ eq "test: each Hi uses its own account's login, not the keyring's" "tok-acc1 tok
 eq "test: every Hi uses gemini-4-hydrogen-low" "3" "$(hi_lines | grep -c -- '--model gemini-4-hydrogen-low')"
 eq "test: no Hi uses a Flash model" "0" "$(hi_lines | grep -c -- '--model gemini-3.8-flash-')"
 hasnt "test: Hi never gets --dangerously-skip-permissions (no tools needed)" "--dangerously-skip-permissions" "$(hi_lines)"
-eq "test: quota is measured before and after each Hi (2 per account)" "6" "$(grep -cF -- '|-p /quota ' "$FAKE_ARGS_LOG")"
+eq "test: quota is measured before and after each Hi (2 per account)" "6" "$(grep -cE '\|usage --json$' "$FAKE_ARGS_LOG")"
 eq "test: the new 5h % is saved (acc1 -> 59)" "59" "$(jq -r .quota.acc1.g5 "$AGY_HOME/accounts/state.json")"
 eq "test: the account in use does not change" "acc1" "$("$ACCT" active)"
 eq "test: the real token file is untouched" "tok-acc1" "$(cat "$AGY_HOME/antigravity-oauth-token")"

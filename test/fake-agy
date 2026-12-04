@@ -21,8 +21,8 @@ else
 fi
 echo "$tok|$*" >>"${FAKE_ARGS_LOG:?}"
 
-# Fake /quota, same format as the real agy. Percentages derive from the token's last character: 5h = 50+10n, week = 40+10n.
-#   FAKE_DEAD_TOKENS: tokens treated as logged out (status ERROR)
+# Fake `agy usage --json`, same format as the real agy. Percentages derive from the token's last character: 5h = 50+10n, week = 40+10n.
+#   FAKE_DEAD_TOKENS: tokens treated as logged out (nothing on stdout, exit 1)
 #   FAKE_ZERO_TOKENS: tokens that are out of 5h quota (0%)
 #   FAKE_P5:          force the 5h percentage for every token
 #   FAKE_LOW_TOKENS:  tokens with 5% of the 5h quota left
@@ -30,16 +30,19 @@ echo "$tok|$*" >>"${FAKE_ARGS_LOG:?}"
 #   FAKE_WEEKLY_HIT_TOKENS: tokens whose weekly limit is used up (5h line = disabled, no reset time)
 #   FAKE_WEEK_ORDER=1: the weekly reset time depends on the account digit (acc3 earliest), to test the row order
 #   FAKE_HI_SHIFT=1:  after a Hi call the 5h reset time is 10 minutes later (the window "started" by the call)
-#   FAKE_HI_ERROR_TOKENS: tokens whose non-/quota calls end in a quota error (status ERROR) at once
+#   FAKE_HI_ERROR_TOKENS: tokens whose non-usage calls end in a quota error (status ERROR) at once
 #   FAKE_HI_ERROR_MODEL: if set, FAKE_HI_ERROR_TOKENS fails only calls using this --model
 #   FAKE_CROSSTALK_TOKENS: tokens whose measurement leaves ANOTHER account's login in agy's HOME token file
-#   FAKE_ARGON_TOKENS: tokens whose /quota also lists the "Gemini 4 Argon" group (weekly limit = week% - 15); FAKE_ARGON_5H=1 adds an Argon five-hour line too
+#   FAKE_ARGON_TOKENS: tokens whose usage output also lists the "Gemini 4 Argon" group (weekly limit = week% - 15); FAKE_ARGON_5H=1 adds an Argon five-hour line too
 #   FAKE_REFRESH=1:   rewrite the token file (simulates agy refreshing the access token itself)
-prev=""
-for a in "$@"; do
-  if [ "$prev" = "-p" ] && [ "$a" = "/quota" ]; then
+if [ "${1:-}" = "usage" ]; then
+  has_json=0
+  for a in "${@:2}"; do
+    [ "$a" = "--json" ] && has_json=1
+  done
+  if [ "$has_json" = 1 ]; then
     for d in ${FAKE_DEAD_TOKENS:-}; do
-      [ "$d" = "$tok" ] && { echo '{"event":"result","result":{"status":"ERROR","error":"not logged in"}}'; exit 1; }
+      [ "$d" = "$tok" ] && { echo "Error: Please sign in to view account usage." >&2; exit 1; }
     done
     # FAKE_TTY=1: like the real agy, try to change the controlling terminal's mode (only has an effect if agyr does NOT detach agy from the terminal)
     if [ "${FAKE_TTY:-0}" = 1 ]; then stty -icanon -echo </dev/tty >/dev/null 2>&1 || true; fi
@@ -90,11 +93,10 @@ for a in "$@"; do
         if [ "${FAKE_ARGON_5H:-0}" = 1 ]; then resp+="$(printf '\nGemini 4 Argon\tGemini 4 Argon Five Hour Limit\t%s%%\t%s' "$pa5" "$r_a5")"; fi
       fi
     done
-    "${JQ[@]}" -nc --arg r "$resp" '{event:"result",result:{status:"SUCCESS",response:$r,num_turns:0}}'
+    "${JQ[@]}" -nc --arg r "$resp" '{status:"SUCCESS",response:$r,num_turns:0}'
     exit 0
   fi
-  prev="$a"
-done
+fi
 
 cid="conv-fake-1"
 model=""
@@ -128,7 +130,7 @@ for q in ${FAKE_QUOTA_TOKENS:-}; do
 done
 for h in ${FAKE_HI_ERROR_TOKENS:-}; do
   if [ "$h" = "$tok" ] && { [ -z "${FAKE_HI_ERROR_MODEL:-}" ] || [ "$model" = "$FAKE_HI_ERROR_MODEL" ]; }; then
-    # a normal (non-/quota) call that ends in a quota error right away, like a real agy for an exhausted account
+    # a normal (non-usage) call that ends in a quota error right away, like a real agy for an exhausted account
     echo '{"event":"result","result":{"status":"ERROR","response":"","error":"Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h13m19s."}}'
     exit 0
   fi

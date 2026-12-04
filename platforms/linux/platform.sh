@@ -7,7 +7,6 @@
 # bus address.
 PLATFORM_ENV_KEYRING=(DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent)
 # Git Bash argument conversion does not exist here, so nothing has to be excluded from it (see platforms/windows/platform.sh).
-PLATFORM_ENV_NOCONV_QUOTA=()
 PLATFORM_ENV_NOCONV_ALL=()
 # setsid gives agy its own process group (agy-run kills the group) and, for agyr's quota calls, no controlling terminal:
 # several agy processes measuring in parallel otherwise change and restore the terminal mode and garble it. Not every

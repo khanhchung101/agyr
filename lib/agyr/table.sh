@@ -689,7 +689,7 @@ print_table() {
   print_footer "$msg" "($legend)" "$tw"
 }
 
-# list [-c|--cached]: measure every account's real quota (agy -p /quota, 0 tokens, in parallel) and print a table; * = selected account.
+# list [-c|--cached]: measure every account's real quota (agy usage --json, 0 tokens, in parallel) and print a table; * = selected account.
 # -c only prints the saved data and does not call agy.
 fmt_compact_reset() {
   local epoch="$1" b_epoch="${2:-}" pad="${3:-12}"

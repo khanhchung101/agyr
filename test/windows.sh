@@ -6,10 +6,11 @@ TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 echo "== wincred backend (Windows Credential Manager; here a fake one: nothing in this section touches a real login)"
 export AGYR_BACKEND=wincred
 eq "wincred: tests only ever use the fake credential helper" "$HERE/fake-cred" "$AGYR_CRED_HELPER"
-# regression (seen on a real Windows machine: every account 'measure failed'): Git Bash rewrote the argument /quota into
-# C:/Program Files/Git/quota. The fake agy is a bash script, so it cannot show this; check that the protection is there.
-has "wincred: agyr hands the /quota exclusion to quota_fetch" 'PLATFORM_ENV_NOCONV_QUOTA' "$(grep -n 'PLATFORM_ENV_NOCONV_QUOTA' "$ACCT" "$HERE"/../lib/agyr/*.sh)"
-has "wincred: windows platform shields /quota from msys path conversion" 'MSYS2_ARG_CONV_EXCL=/quota' "$(grep -n 'MSYS2_ARG_CONV_EXCL' "$HERE/../platforms/windows/platform.sh")"
+# quota_fetch now runs `agy usage --json` (no POSIX-path-like argument), so the /quota MSYS2 exclusion is no longer needed.
+eq "wincred: quota_fetch drops /quota and PLATFORM_ENV_NOCONV_QUOTA is removed" "" "$(
+  sed -n '/^quota_fetch()/,/^}/p' "$HERE/../lib/agyr/quota.sh" | grep -F '/quota' || true
+  grep -rn 'PLATFORM_ENV_NOCONV_QUOTA' "$HERE/../lib" "$HERE/../platforms" "$HERE/../bin" || true
+)"
 has "wincred: agy-run hands the prompt over unchanged (PLATFORM_ENV_NOCONV_ALL)" 'PLATFORM_ENV_NOCONV_ALL' "$(grep -n 'PLATFORM_ENV_NOCONV_ALL' "$RUN")"
 has "wincred: windows platform shields the prompt from msys path conversion" "MSYS2_ARG_CONV_EXCL='*'" "$(grep -n 'MSYS2_ARG_CONV_EXCL' "$HERE/../platforms/windows/platform.sh")"
 

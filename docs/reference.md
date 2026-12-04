@@ -60,9 +60,9 @@ The install scripts only create symlinks or wrappers; they never sign in or read
 
 - **Token storage:** On Windows, `agy` stores its login in a **single Windows Credential Manager entry** (target `gemini:antigravity`, generic type, containing JSON identical to the Linux token file).
 - **Credential swapping:** Because Windows Credential Manager cannot be redirected per-process, `agyr use` backs up the active login to `accounts/.last-token.bak`, then writes the slot over the Credential Manager entry using `platforms/windows/cred.sh` + `cred.ps1`. Afterwards, a bare `agy`, `agyr`, and `.cmd` wrappers behave identically (no D-Bus bypass needed on Windows).
-- **Sequential quota measurement:** Because Credential Manager is a single global store and each read/write invokes PowerShell (~1 s), `agyr list` measures accounts sequentially: it swaps each slot in, runs `agy -p /quota`, saves back the refreshed token, and restores the original active login when finished (or on Ctrl+C/error).
+- **Sequential quota measurement:** Because Credential Manager is a single global store and each read/write invokes PowerShell (~1 s), `agyr list` measures accounts sequentially: it swaps each slot in, runs `agy usage --json`, saves back the refreshed token, and restores the original active login when finished (or on Ctrl+C/error).
 - **Wrappers for Git Bash, PowerShell, and CMD:** `platforms/windows/install.sh` writes both bash scripts (`$BIN_DIR/<name>`) and Windows `.cmd` batch wrappers (`$BIN_DIR/<name>.cmd`), allowing `agyr`, `agy-run`, and `agy-task` to be invoked directly from Git Bash, Windows PowerShell, and CMD.
-- **Git Bash argument conversion:** Git Bash rewrites POSIX-like arguments into Windows file paths by default (e.g. turning `/quota` into `C:/Program Files/Git/quota`). `platforms/windows/platform.sh` sets `MSYS2_ARG_CONV_EXCL=/quota` for `agyr` and `MSYS2_ARG_CONV_EXCL='*'` for `agy-run` so arguments are preserved. Paths handed to `agy` use forward-slash Windows paths via `cygpath -m`.
+- **Git Bash argument conversion:** Git Bash rewrites POSIX-like arguments into Windows file paths by default (e.g. turning a prompt starting with `/` into a Windows path). `platforms/windows/platform.sh` sets `MSYS2_ARG_CONV_EXCL='*'` for `agy-run` so arguments are preserved. Paths handed to `agy` use forward-slash Windows paths via `cygpath -m`.
 - **Process tree termination:** Process groups do not exist in Git Bash, so `platforms/windows/platform.sh` reaps the native Windows process tree using `taskkill //T //F //PID <winpid>`.
 - **Helpers:** Windows-specific helpers live in `platforms/windows/`: `cred.sh` + `cred.ps1` (read/write/delete the Credential Manager entry without ever printing secrets) and `inspect-cred.ps1` (prints entry metadata only, for diagnostics). Override the target name with `AGY_CRED_TARGET`.
 
@@ -145,7 +145,7 @@ agyr -c            # reopen with the new account and continue the last conversat
 Measured at 01/10/2026 02:58 PM   (* = selected account)
 ```
 
-`agyr list` runs `agy -p /quota` (0 tokens, no model call) for **every account in parallel** (~10–20 seconds total) and caches the result. Each probe runs in a temporary `HOME` directory with a copy of the slot's token, so **it never touches the live token file** and never disturbs an open `agy` or a running `agy-run`. Each probe is detached from the terminal (`setsid`, `/dev/null` stdin) so parallel `agy` processes do not race on terminal mode settings.
+`agyr list` runs `agy usage --json` (0 tokens, no model call; requires `agy` 1.5.22 or newer — older `agy` has no `usage` command and every account would show `measure failed`) for **every account in parallel** (~10–20 seconds total) and caches the result. Each probe runs in a temporary `HOME` directory with a copy of the slot's token, so **it never touches the live token file** and never disturbs an open `agy` or a running `agy-run`. Each probe is detached from the terminal (`setsid`, `/dev/null` stdin) so parallel `agy` processes do not race on terminal mode settings.
 
 - **Row order:** sorted by weekly reset time, soonest first (so quota about to renew is used first). Unmeasured or failed accounts appear last; ties break by name.
 - **`TOTAL` row & pace lines:** shown at the bottom of the table across all measured accounts (including locked `!!` accounts), summing remaining quota over combined capacity (e.g. `850%/1000% (15% used)` across 10 accounts) and evaluating in `STATUS` plus `Pace 5H` / `Pace WK` lines below whether the current burn rate finishes before reset (`runs out in ...`) or leaves spare `%` at reset (`won't finish before reset`).
@@ -159,7 +159,7 @@ Measured at 01/10/2026 02:58 PM   (* = selected account)
   - **Compact table:** When narrower than the full table minimum, quota cells render compactly (`% dd/mm HH:MM`, 24-hour time without year) and `STATUS` shrinks further (down to 8–10 characters); long account names truncate with an ellipsis (`…`).
   - **Vertical blocks:** When even the compact table cannot fit, switches to one aligned block per account with quota reset lines, keeping marker gutter and status intact.
   - Printed lines never exceed the terminal width for any width ≥ 30 (hard-truncated below 30).
-- **Wide mode (`-w`, `--wide`):** Shows Gemini and the shared Claude/GPT limits reported by `/quota`. When terminal width is known, it adapts from the full table to compact cells or vertical blocks while retaining those limits. When terminal width is unknown, it renders at full width. Use `list -w` once to refresh older cached snapshots with Claude/GPT quota.
+- **Wide mode (`-w`, `--wide`):** Shows Gemini and the shared Claude/GPT limits reported by `agy usage --json`. When terminal width is known, it adapts from the full table to compact cells or vertical blocks while retaining those limits. When terminal width is unknown, it renders at full width. Use `list -w` once to refresh older cached snapshots with Claude/GPT quota.
 
 ## `agyr test`: sending "Hi" to each account
 
@@ -358,7 +358,7 @@ bash test/run.sh linux        # Linux suite
 bash test/run.sh windows      # Windows suite
 ```
 
-Runs 882 checks using fake tokens and `test/fake-agy` (emulating `init`, `429`, and `/quota` output) without touching real credentials. The `wincred` suite runs on all platforms against `test/fake-cred`. On Windows, two checks (POSIX `600`/`700` file modes and `pgrep`) are intentionally skipped.
+Runs 882 checks using fake tokens and `test/fake-agy` (emulating `init`, `429`, and `usage --json` output) without touching real credentials. The `wincred` suite runs on all platforms against `test/fake-cred`. On Windows, two checks (POSIX `600`/`700` file modes and `pgrep`) are intentionally skipped.
 
 ## Known limitations
 

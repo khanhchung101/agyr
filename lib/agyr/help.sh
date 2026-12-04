@@ -93,7 +93,8 @@ EOF
     list|ls) cat <<'EOF'
 Usage: agyr list [-c|--cached] [-w|--wide] [--claude]        (alias: ls)
 
-Measure the real quota of every saved account with 'agy -p /quota' (no model call, 0 tokens) and print one table row per
+Measure the real quota of every saved account with 'agy usage --json' (no model call, 0 tokens; requires agy 1.5.22
+or newer — older agy has no 'usage' command and every account will show 'measure failed') and print one table row per
 account. The accounts are measured in parallel, each in a throwaway HOME holding a copy of its token, so the token in use
 is never touched and running agy / agy-run processes are not disturbed.
 

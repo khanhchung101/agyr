@@ -1,15 +1,12 @@
 quota_fetch() {
-  local home="$1" agyhome="$2" tmp out
-  tmp="$(mktemp -d)"
+  local home="$1" agyhome="$2" out
   # PLATFORM_DETACH_WAIT (setsid -w, empty stdin): agy runs without a controlling terminal. Otherwise several agy processes
   # running in parallel all change/restore your terminal mode (raw mode, terminal capability queries) and leave the
-  # terminal garbled (staircase newlines, no echo). The keyring bypass and the /quota argument exclusion come from the
-  # platform layer (platforms/linux/platform.sh, platforms/windows/platform.sh).
-  out="$(env HOME="$home" AGY_HOME="$agyhome" "${PLATFORM_ENV_KEYRING[@]}" "${PLATFORM_ENV_NOCONV_QUOTA[@]}" \
-    "${PLATFORM_DETACH_WAIT[@]}" "$AGY_BIN" -p /quota --add-dir "$tmp" \
-    --model gemini-4-hydrogen-high --output-format stream-json </dev/null 2>/dev/null |
-    grep '^{' | jq -r 'select(.event=="result") | select(.result.status=="SUCCESS") | .result.response' 2>/dev/null)" || true
-  rm -rf "$tmp"
+  # terminal garbled (staircase newlines, no echo). The keyring bypass comes from the platform layer
+  # (platforms/linux/platform.sh, platforms/windows/platform.sh).
+  out="$(env HOME="$home" AGY_HOME="$agyhome" "${PLATFORM_ENV_KEYRING[@]}" \
+    "${PLATFORM_DETACH_WAIT[@]}" "$AGY_BIN" usage --json </dev/null 2>/dev/null |
+    grep '^{' | jq -r 'select(.status=="SUCCESS") | .response // empty' 2>/dev/null)" || true
   [ -n "$out" ] || return 1
   printf '%s\n' "$out"
 }
@@ -37,7 +34,7 @@ measure_one() {
   return "$rc"
 }
 
-# Parse the raw /quota output ($2) and store a Gemini snapshot in state. What was just measured is the truth, so:
+# Parse the raw agy usage output ($2) and store a Gemini snapshot in state. What was just measured is the truth, so:
 # at 0% set a cooldown until the reset time; with quota left, clear any cooldown (e.g. the default 5h one set before the reset time was known).
 # Fails if the Gemini numbers are missing.
 quota_ingest() {
@@ -127,7 +124,7 @@ measure_all_parallel() {
 }
 
 # wincred backend: the login is ONE shared entry, so the accounts are measured one after another: install a slot's login,
-# run agy -p /quota, take back whatever agy refreshed, go on to the next. At the end the login that was in use is put
+# run agy usage --json, take back whatever agy refreshed, go on to the next. At the end the login that was in use is put
 # back (also when interrupted: RESTORE_* + on_exit). A running agy keeps its own copy of the old login, but do not log in
 # or refresh agy by hand while this runs.
 measure_all_swap() {

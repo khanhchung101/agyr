@@ -23,6 +23,10 @@ eq "list: does not change the active account" "acc1" "$("$ACCT" active)"
 eq "list: the real token file is not changed (still acc1)" "tok-acc1" "$(cat "$AGY_HOME/antigravity-oauth-token")"
 seen="$(cut -d'|' -f1 "$FAKE_ARGS_LOG" | sort | tr '\n' ' ')"
 eq "list: agy ran with each slot's own token" "tok-acc1 tok-acc2 tok-acc3 " "$seen"
+eq "list: quota probe runs 'usage --json' once per account" "3" "$(grep -cE '\|usage --json$' "$FAKE_ARGS_LOG")"
+hasnt "list: quota probe carries no --model" "--model" "$(cat "$FAKE_ARGS_LOG")"
+hasnt "list: quota probe carries no --add-dir" "--add-dir" "$(cat "$FAKE_ARGS_LOG")"
+hasnt "list: quota probe carries no -p" "-p" "$(cat "$FAKE_ARGS_LOG")"
 mkdir -p "$T/tmp"; TMPDIR="$T/tmp" "$ACCT" list >/dev/null 2>&1
 eq "list: no temp HOME (holding a token copy) left behind" "0" "$(ls -A "$T/tmp" | wc -l | tr -d ' ')"
 
@@ -85,6 +89,7 @@ export FAKE_DEAD_TOKENS="tok-acc2"
 out="$("$ACCT" list 2>&1)"; rc=$?
 eq "list: one dead account -> exit 1" "1" "$rc"
 has "list: reports measure failed" "measure failed" "$out"
+has "list: dead account row shows measure failed" "measure failed" "$(grep '  acc2 ' <<<"$out")"
 eq "list: the other accounts are still measured (acc3 g5=80)" "80" "$(jq -r '.quota.acc3.g5' "$AGY_HOME/accounts/state.json")"
 eq "list: the dead account has no snapshot" "null" "$(jq -r '.quota.acc2.g5' "$AGY_HOME/accounts/state.json")"
 eq "list: the real token is still acc1" "tok-acc1" "$(cat "$AGY_HOME/antigravity-oauth-token")"
